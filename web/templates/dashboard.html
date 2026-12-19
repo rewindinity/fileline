@@ -420,6 +420,37 @@
         }
     });
 
+    // XHR-based POST: more reliable than fetch for file bodies on mobile browsers.
+    // The payload is materialized in memory first so lazily-backed mobile File objects
+    // (content URIs, cloud providers) cannot stall or be invalidated mid-request.
+    function xhrPost(url, body, onProgress) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', url);
+            xhr.timeout = 0;
+            xhr.upload.onprogress = (ev) => { if (onProgress && ev.lengthComputable) onProgress(ev.loaded, ev.total); };
+            xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) resolve(xhr);
+                else reject(new Error(xhr.responseText || ('HTTP ' + xhr.status)));
+            };
+            xhr.onerror = () => reject(new Error('Network error'));
+            xhr.ontimeout = () => reject(new Error('Timeout'));
+            xhr.send(body);
+        });
+    }
+    async function xhrPostRetry(url, makeBody, onProgress, tries) {
+        let lastErr;
+        for (let a = 0; a < tries; a++) {
+            try { return await xhrPost(url, await makeBody(), onProgress); }
+            catch (e) {
+                lastErr = e;
+                if (!/^Network error|^Timeout/.test(e.message)) throw e;
+                await new Promise(r => setTimeout(r, 1000 * (a + 1)));
+            }
+        }
+        throw lastErr;
+    }
+
     // File Upload Form Submission (Regular & Chunked)
     uploadForm.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -478,15 +509,21 @@
                     
                     const start = i * chunkSize;
                     const end = Math.min(start + chunkSize, file.size);
-                    const chunk = file.slice(start, end);
-                    
-                    const formData = new FormData();
-                    formData.append('upload_id', upload_id);
-                    formData.append('chunk_index', i);
-                    formData.append('chunk', chunk);
-                    
-                    const chunkRes = await fetch('/api/upload/chunk', { method: 'POST', body: formData });
-                    if (!chunkRes.ok) throw new Error('{{ T .Language "Failed to upload chunk" }} ' + i);
+                    const base = 5 + (90 * (i / totalChunks));
+                    const span = 90 / totalChunks;
+                    await xhrPostRetry(
+                        '/api/upload/chunk?upload_id=' + encodeURIComponent(upload_id) + '&chunk_index=' + i,
+                        async () => {
+                            const buf = await file.slice(start, end).arrayBuffer();
+                            const formData = new FormData();
+                            formData.append('upload_id', upload_id);
+                            formData.append('chunk_index', i);
+                            formData.append('chunk', new Blob([buf]), 'chunk');
+                            return formData;
+                        },
+                        (loaded, total) => { progressBar.style.width = `${base + span * (loaded / total)}%`; },
+                        3
+                    ).catch(e => { throw new Error('{{ T .Language "Failed to upload chunk" }} ' + i + ': ' + e.message); });
                 }
                 
                 progressStatus.innerText = '{{ T .Language "Finalizing upload..." }}';
@@ -514,7 +551,11 @@
             progressBar.style.width = '50%';
             
             const formData = new FormData();
-            formData.append('file', file);
+            try {
+                formData.append('file', new Blob([await file.arrayBuffer()], { type: file.type }), file.name);
+            } catch (err) {
+                formData.append('file', file);
+            }
             formData.append('custom_name', customName);
             formData.append('url_path', urlPath);
             if (driveId) formData.append('drive_id', driveId);
@@ -522,8 +563,7 @@
             if (statsEnabled) formData.append('stats_enabled', 'on');
             
             try {
-                const res = await fetch('/upload', { method: 'POST', body: formData });
-                if (!res.ok) throw new Error(await res.text());
+                await xhrPost('/upload', formData, (l, t) => { progressBar.style.width = `${10 + 85 * (l / t)}%`; });
                 progressBar.style.width = '100%';
                 window.location.reload();
             } catch (err) {
