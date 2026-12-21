@@ -201,6 +201,19 @@
                             <label for="d_s3_skip_ssl_${idx}">{{ T $.Language "Skip SSL certificate verification (e.g. self-signed certificates)" }}</label>
                         </div>
                     </div>
+                    <div class="form-group" style="margin-top: 1.25rem;">
+                        <label>{{ T $.Language "S3 delivery mode" }}</label>
+                        <select onchange="updateDrive(${idx}, 's3_mode', this.value); renderDrives();">
+                            <option value="proxy" ${drive.s3_mode !== 'redirect_public' ? 'selected' : ''}>{{ T $.Language "Proxy all files through Fileline" }}</option>
+                            <option value="redirect_public" ${drive.s3_mode === 'redirect_public' ? 'selected' : ''}>{{ T $.Language "Proxy private files, redirect public files to presigned S3 URLs" }}</option>
+                        </select>
+                    </div>
+                    ${drive.s3_mode === 'redirect_public' ? `
+                    <div class="form-group">
+                        <label>{{ T $.Language "Public S3 endpoint (optional)" }}</label>
+                        <input type="text" value="${escapeHtml(drive.s3_public_endpoint || '')}" onchange="updateDrive(${idx}, 's3_public_endpoint', this.value)" placeholder="s3.example.com">
+                        <small class="text-muted">{{ T $.Language "Browser-reachable S3 host used in presigned URLs; leave empty to use the S3 endpoint above" }}</small>
+                    </div>` : ''}
                     <div style="margin-top: 1.25rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
                         <button type="button" class="btn btn-secondary btn-sm" id="btn_test_s3_${idx}" onclick="testS3Drive(${idx})">
                             <i class="bx bx-refresh"></i> {{ T $.Language "Test Connection" }}

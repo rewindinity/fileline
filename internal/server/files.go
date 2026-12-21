@@ -367,6 +367,9 @@ func isNotModified(r *http.Request, etag string, lastModified time.Time) bool {
 	return false
 }
 
+// presignedURLTTL is the lifetime of presigned URLs handed out for public files.
+const presignedURLTTL = time.Hour
+
 func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	if user, ok := s.parseSession(r); ok && user != nil {
 		r = r.WithContext(withUser(r.Context(), user))
@@ -502,16 +505,31 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	logger.Debug("Serving file: '/f/%s' (id=%d, original_name='%s', size=%s)", urlPath, f.ID, downloadName, logger.FormatBytes(f.Size))
 
-	h := w.Header()
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Accept-Ranges", "bytes")
-
 	disposition := "attachment"
 	servedMime := "application/octet-stream"
 	if !isDownload && isSafeInlineMIME(mimeType) {
 		disposition = "inline"
 		servedMime = mimeType
 	}
+
+	// Public files on drives in "redirect_public" mode: hand the client a short-lived
+	// presigned S3 URL instead of proxying the bytes. Private files are always proxied.
+	if !f.IsPrivate && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if pp, ok := st.(storage.PresignProvider); ok && pp.RedirectPublicEnabled() {
+			signed, perr := pp.PresignGet(r.Context(), f.StoragePath, presignedURLTTL, servedMime, formatContentDisposition(disposition, downloadName))
+			if perr == nil {
+				w.Header().Set("Cache-Control", "private, max-age=60")
+				w.Header().Set("Referrer-Policy", "no-referrer")
+				http.Redirect(w, r, signed, http.StatusFound)
+				return
+			}
+			logger.Debug("Presign failed for '/f/%s', falling back to proxy: %v", urlPath, perr)
+		}
+	}
+
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Accept-Ranges", "bytes")
 	h.Set("Content-Type", servedMime)
 	h.Set("Content-Disposition", formatContentDisposition(disposition, downloadName))
 

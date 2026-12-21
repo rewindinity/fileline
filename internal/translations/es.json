@@ -366,5 +366,10 @@
   "Own Files": "Archivos propios",
   "Other Users": "Otros usuarios",
   "Uploader": "Subido por",
-  "ID": "ID"
+  "ID": "ID",
+  "S3 delivery mode": "S3 delivery mode",
+  "Proxy all files through Fileline": "Proxy all files through Fileline",
+  "Proxy private files, redirect public files to presigned S3 URLs": "Proxy private files, redirect public files to presigned S3 URLs",
+  "Public S3 endpoint (optional)": "Public S3 endpoint (optional)",
+  "Browser-reachable S3 host used in presigned URLs; leave empty to use the S3 endpoint above": "Browser-reachable S3 host used in presigned URLs; leave empty to use the S3 endpoint above"
 }

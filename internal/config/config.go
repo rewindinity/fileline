@@ -32,6 +32,26 @@ type Drive struct {
 	S3SkipSSLVerify  bool   `json:"s3_skip_ssl_verify"`
 	S3UseSSL         bool   `json:"s3_use_ssl,omitempty"` // legacy
 	AllowInsecureS3  bool   `json:"allow_insecure_s3_dev,omitempty"`
+	// S3Mode selects how public files are delivered: "proxy" (default, fileline streams
+	// everything) or "redirect_public" (public files redirect to a presigned S3 URL,
+	// private files are still proxied).
+	S3Mode string `json:"s3_mode,omitempty"`
+	// S3PublicEndpoint is an optional browser-reachable host[:port] used for presigned URLs
+	// when the internal S3Endpoint is not reachable from clients.
+	S3PublicEndpoint string `json:"s3_public_endpoint,omitempty"`
+}
+
+const (
+	S3ModeProxy          = "proxy"
+	S3ModeRedirectPublic = "redirect_public"
+)
+
+// NormalizeS3Mode returns a valid S3 delivery mode (defaults to proxy).
+func NormalizeS3Mode(m string) string {
+	if strings.TrimSpace(m) == S3ModeRedirectPublic {
+		return S3ModeRedirectPublic
+	}
+	return S3ModeProxy
 }
 
 // Config holds the fileline configuration
@@ -562,6 +582,8 @@ type DriveView struct {
 	S3Protocol       string `json:"s3_protocol"`
 	S3SkipSSLVerify  bool   `json:"s3_skip_ssl_verify"`
 	S3UseSSL         bool   `json:"s3_use_ssl"`
+	S3Mode           string `json:"s3_mode"`
+	S3PublicEndpoint string `json:"s3_public_endpoint"`
 }
 
 // ConfigView is a dedicated template view-model containing only non-secret configuration fields
@@ -625,6 +647,8 @@ func (c *Config) SanitizedDrives() []DriveView {
 			S3Protocol:       d.S3Protocol,
 			S3SkipSSLVerify:  d.S3SkipSSLVerify,
 			S3UseSSL:         d.S3UseSSL,
+			S3Mode:           NormalizeS3Mode(d.S3Mode),
+			S3PublicEndpoint: d.S3PublicEndpoint,
 		}
 	}
 	return views

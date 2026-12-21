@@ -536,8 +536,54 @@ func (d *DiskFallbackStagedUpload) Abort(ctx context.Context) error {
 
 // S3Provider implements Provider for S3 compatible storage.
 type S3Provider struct {
-	client *s3.Client
-	bucket string
+	client  *s3.Client
+	presign *s3.PresignClient
+	bucket  string
+	mode    string
+}
+
+// PresignProvider is implemented by providers that can hand out direct, time-limited
+// download URLs for public files.
+type PresignProvider interface {
+	// RedirectPublicEnabled reports whether public files should be redirected to presigned URLs.
+	RedirectPublicEnabled() bool
+	PresignGet(ctx context.Context, key string, expires time.Duration, contentType, contentDisposition string) (string, error)
+}
+
+// RedirectPublicEnabled reports whether the drive is configured for presigned redirects of public files.
+func (p *S3Provider) RedirectPublicEnabled() bool {
+	return p.mode == fileline_config.S3ModeRedirectPublic && p.presign != nil
+}
+
+// PresignGet returns a presigned GET URL for key with optional response header overrides.
+func (p *S3Provider) PresignGet(ctx context.Context, key string, expires time.Duration, contentType, contentDisposition string) (string, error) {
+	if p.presign == nil {
+		return "", errors.New("presigning not available")
+	}
+	in := &s3.GetObjectInput{Bucket: aws.String(p.bucket), Key: aws.String(key)}
+	if contentType != "" {
+		in.ResponseContentType = aws.String(contentType)
+	}
+	if contentDisposition != "" {
+		in.ResponseContentDisposition = aws.String(contentDisposition)
+	}
+	out, err := p.presign.PresignGetObject(ctx, in, s3.WithPresignExpires(expires))
+	if err != nil {
+		return "", err
+	}
+	return out.URL, nil
+}
+
+// publicEndpointParts splits an optional public endpoint into protocol override and host.
+func publicEndpointParts(raw, defaultProto string) (host, proto string) {
+	raw = strings.TrimSpace(raw)
+	proto = defaultProto
+	if strings.HasPrefix(raw, "http://") {
+		proto = "http"
+	} else if strings.HasPrefix(raw, "https://") {
+		proto = "https"
+	}
+	return cleanS3Endpoint(raw), proto
 }
 
 const s3OperationTimeout = 15 * time.Minute
@@ -651,10 +697,23 @@ func NewS3ProviderFromDrive(ctx context.Context, drive fileline_config.Drive) (*
 		return nil, err
 	}
 
-	return &S3Provider{
+	p := &S3Provider{
 		client: client,
 		bucket: drive.S3Bucket,
-	}, nil
+		mode:   fileline_config.NormalizeS3Mode(drive.S3Mode),
+	}
+	if p.mode == fileline_config.S3ModeRedirectPublic {
+		pc := client
+		if strings.TrimSpace(drive.S3PublicEndpoint) != "" {
+			host, pproto := publicEndpointParts(drive.S3PublicEndpoint, proto)
+			pc, err = buildS3Client(ctx, host, drive.S3Region, drive.S3Bucket, drive.S3AccessKey, drive.S3SecretKey, pproto, drive.S3SkipSSLVerify)
+			if err != nil {
+				return nil, err
+			}
+		}
+		p.presign = s3.NewPresignClient(pc)
+	}
+	return p, nil
 }
 
 func (p *S3Provider) Save(ctx context.Context, key string, reader io.Reader) error {

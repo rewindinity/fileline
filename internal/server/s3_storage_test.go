@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"fileline/internal/config"
+	"fileline/internal/db"
 )
 
 func TestS3UploadFailureDoesNotFallbackToDefaultDrive(t *testing.T) {
@@ -265,4 +266,59 @@ func TestS3SettingsProtocolAndSkipSSL(t *testing.T) {
 	if !strings.Contains(body, "s3_skip_ssl_verify") {
 		t.Errorf("expected s3_skip_ssl_verify in HTML output")
 	}
+}
+
+func TestS3RedirectPublicMode(t *testing.T) {
+	srv, _, _, ctxAdmin := setupTestServer(t)
+
+	mk := func(id, mode, publicEndpoint string, def bool) config.Drive {
+		return config.Drive{
+			ID: id, Name: id, Type: "s3", Enabled: true, IsDefault: def,
+			S3Endpoint: "127.0.0.1:59998", S3Region: "us-east-1", S3Bucket: "bkt",
+			S3AccessKey: "K", S3SecretKey: "S", S3Protocol: "http",
+			S3Mode: mode, S3PublicEndpoint: publicEndpoint,
+		}
+	}
+	srv.mu.Lock()
+	srv.cfg.Drives = []config.Drive{
+		mk("redir", config.S3ModeRedirectPublic, "cdn.example.com", true),
+		mk("proxy", config.S3ModeProxy, "", false),
+	}
+	srv.cfg.DefaultDriveID = "redir"
+	srv.initDrives(context.Background())
+	database := srv.db
+	srv.mu.Unlock()
+
+	add := func(path, drive string, private bool) {
+		f := &db.File{OriginalName: path + ".mp4", URLPath: path, Size: 10, IsPrivate: private, StorageType: drive, StoragePath: "KEY_" + path, UserID: 1}
+		if err := db.InsertFile(context.Background(), database, f); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+	add("pub", "redir", false)
+	add("priv", "redir", true)
+	add("proxied", "proxy", false)
+
+	get := func(path string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, httptest.NewRequest("GET", "/f/"+path, nil))
+		return rr
+	}
+
+	rr := get("pub")
+	if rr.Code != http.StatusFound {
+		t.Fatalf("public file: expected 302, got %d", rr.Code)
+	}
+	loc := rr.Header().Get("Location")
+	if !strings.HasPrefix(loc, "http://cdn.example.com/bkt/KEY_pub?") || !strings.Contains(loc, "X-Amz-Signature=") || !strings.Contains(loc, "response-content-disposition=") {
+		t.Fatalf("unexpected presigned location: %s", loc)
+	}
+
+	for _, p := range []string{"priv", "proxied"} {
+		rr = get(p)
+		if rr.Code == http.StatusFound || rr.Header().Get("Location") != "" {
+			t.Fatalf("%s must not redirect to S3 (code %d, loc %q)", p, rr.Code, rr.Header().Get("Location"))
+		}
+	}
+	_ = ctxAdmin
 }
