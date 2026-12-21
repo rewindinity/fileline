@@ -416,6 +416,7 @@ func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request) {
 			"DBConfigured": dbConfigured,
 			"RequireToken": requireToken,
 			"SetupToken":   "",
+			"ViaProxy":     detectAccess(r).ViaProxy,
 		})
 		return
 	}
@@ -593,6 +594,11 @@ func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		s.mu.Lock()
+		if msg := s.applyNetworkFormLocked(r); msg != "" {
+			s.mu.Unlock()
+			s.renderSetupError(w, dbConfigured, msg)
+			return
+		}
 		s.cfg.StorageType = storageType
 		if storageType == "local" {
 			s.cfg.LocalStoragePath = localPath
@@ -1207,7 +1213,12 @@ func (s *Server) webAuthnLoginBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	options, sessionData, err := s.webAuthn.BeginDiscoverableLogin()
+	wa := s.getWebAuthn()
+	if wa == nil {
+		webAuthnUnavailable(w)
+		return
+	}
+	options, sessionData, err := wa.BeginDiscoverableLogin()
 	if err != nil {
 		s.internalError(w, r, "WebAuthn BeginDiscoverableLogin failed", err)
 		return
@@ -1320,7 +1331,12 @@ func (s *Server) webAuthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil, fmt.Errorf("user not found for passkey")
 	}
-	credential, err := s.webAuthn.FinishDiscoverableLogin(handler, sessionData, r)
+	wa := s.getWebAuthn()
+	if wa == nil {
+		webAuthnUnavailable(w)
+		return
+	}
+	credential, err := wa.FinishDiscoverableLogin(handler, sessionData, r)
 	if err != nil {
 		if isMaxBytesError(err) {
 			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)

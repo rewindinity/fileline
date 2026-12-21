@@ -56,8 +56,10 @@ func (s *Server) settingsAccountHandler(w http.ResponseWriter, r *http.Request) 
 		"Title":          "Account Settings",
 		"Username":       username,
 		"User":           user,
-		"Config":         cfg,
+		"Config":         cfg.SanitizedView(),
 		"Passkeys":       passkeysDisplay,
+		"PasskeyStatus":  s.passkeyStatusFor(r),
+		"NetworkEnvLock": networkEnvLocked(),
 		"SuccessMessage": successMsg,
 		"ErrorMessage":   errorMsg,
 	})
@@ -317,9 +319,19 @@ func (s *Server) webAuthnRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	user := auth.NewWebAuthnUser(dbUser)
-	options, sessionData, err := s.webAuthn.BeginRegistration(
+	wa := s.getWebAuthn()
+	if wa == nil {
+		webAuthnUnavailable(w)
+		return
+	}
+	var exclusions []protocol.CredentialDescriptor
+	for _, c := range user.WebAuthnCredentials() {
+		exclusions = append(exclusions, c.Descriptor())
+	}
+	options, sessionData, err := wa.BeginRegistration(
 		user,
 		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
+		webauthn.WithExclusions(exclusions),
 	)
 	if err != nil {
 		s.internalError(w, r, "WebAuthn BeginRegistration failed", err)
@@ -363,7 +375,12 @@ func (s *Server) webAuthnRegisterFinish(w http.ResponseWriter, r *http.Request) 
 	database := s.db
 	s.mu.RUnlock()
 	user := auth.NewWebAuthnUser(dbUser)
-	credential, err := s.webAuthn.FinishRegistration(user, sessionData, r)
+	wa := s.getWebAuthn()
+	if wa == nil {
+		webAuthnUnavailable(w)
+		return
+	}
+	credential, err := wa.FinishRegistration(user, sessionData, r)
 	if err != nil {
 		if isMaxBytesError(err) {
 			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)

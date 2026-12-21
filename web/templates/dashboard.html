@@ -33,7 +33,7 @@
             <img src="/static/icons/bxs-cloud-upload.svg" alt="Upload" class="upload-icon">
             <h3>{{ T .Language "Drag & Drop to Upload" }}</h3>
             <p class="text-muted mb-2">{{ T .Language "or click to browse files" }}</p>
-            <input type="file" id="file" name="file" required style="display: none;">
+            <input type="file" id="file" name="file" style="display: none;">
             <button type="button" class="btn btn-primary" onclick="document.getElementById('file').click()">{{ T .Language "Select File" }}</button>
             <p id="fileNameDisplay" style="margin-top: 1rem; font-weight: 500;"></p>
         </div>
@@ -389,9 +389,16 @@
     const progressContainer = document.getElementById('progressContainer');
     const progressBar = document.getElementById('progressBar');
 
+    // Dropped file fallback: assigning input.files is unsupported on some older mobile/Safari builds.
+    let droppedFile = null;
+    function selectedFile() { return droppedFile || (fileInput.files && fileInput.files[0]) || null; }
+    function showSelected(f) {
+        fileNameDisplay.textContent = f ? ('{{ T .Language "Selected" }}: ' + f.name + ' (' + Math.round(f.size/1024) + ' KB)') : '';
+    }
     fileInput.addEventListener('change', (e) => {
-        if (e.target.files.length) {
-            fileNameDisplay.textContent = '{{ T .Language "Selected" }}: ' + e.target.files[0].name + ' (' + Math.round(e.target.files[0].size/1024) + ' KB)';
+        if (e.isTrusted) droppedFile = null;
+        if (e.target.files.length || droppedFile) {
+            showSelected(selectedFile());
         } else {
             fileNameDisplay.textContent = '';
         }
@@ -414,11 +421,16 @@
     dropZone.addEventListener('drop', (e) => {
         e.preventDefault();
         dropZone.classList.remove('dragover');
-        if (e.dataTransfer.files.length) {
-            fileInput.files = e.dataTransfer.files;
-            fileInput.dispatchEvent(new Event('change'));
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+            droppedFile = e.dataTransfer.files[0];
+            try { fileInput.files = e.dataTransfer.files; } catch (_) {}
+            showSelected(droppedFile);
         }
     });
+    // Prevent the browser from navigating to a file dropped just outside the drop zone.
+    ['dragover', 'drop'].forEach(ev => window.addEventListener(ev, (e) => {
+        if (!dropZone.contains(e.target)) e.preventDefault();
+    }));
 
     // XHR-based POST: more reliable than fetch for file bodies on mobile browsers.
     // The payload is materialized in memory first so lazily-backed mobile File objects
@@ -454,9 +466,9 @@
     // File Upload Form Submission (Regular & Chunked)
     uploadForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (!fileInput.files.length) return;
-
-        const file = fileInput.files[0];
+        const file = selectedFile();
+        if (!file) return;
+        progressStatus.style.color = '';
         const customName = document.getElementById('custom_name').value;
         const urlPath = document.getElementById('url_path').value;
         const isPrivate = document.getElementById('is_private').checked;

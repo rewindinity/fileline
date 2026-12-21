@@ -175,6 +175,58 @@
             </div>
             <button type="submit" class="btn btn-primary">{{ T .Language "Save Indexing Settings" }}</button>
         </form>
+
+        <hr style="border-color: var(--border-color); margin: 2rem 0;">
+
+        <!-- Public Domain & Reverse Proxy (Admin Only) -->
+        <h3 id="network" class="text-muted" style="font-size: 1rem; margin-bottom: 0.75rem;">{{ T .Language "Public Address & Reverse Proxy (Admin Only)" }}</h3>
+        <p class="text-muted" style="margin-bottom: 1rem; font-size: 0.9rem;">{{ T .Language "Passkeys only work when the public domain below exactly matches the address users type in the browser (e.g. files.example.com). Behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare) enable the reverse proxy option so HTTPS is assumed and the internal port is not added." }}</p>
+        {{with .PasskeyStatus}}
+        <div class="option-card" style="margin-bottom: 1.25rem; font-size: 0.875rem;">
+            <div><strong>{{ T $.Language "Passkey relying party ID" }}:</strong> <code>{{.RPID}}</code></div>
+            <div><strong>{{ T $.Language "Expected browser origin" }}:</strong> <code>{{.Origin}}</code></div>
+            <div><strong>{{ T $.Language "Detected browser address" }}:</strong> <code>{{.Detected.Scheme}}://{{.Detected.Host}}</code>
+                {{if .Detected.ViaProxy}}<span class="text-muted">({{ T $.Language "reverse proxy headers detected" }})</span>{{end}}</div>
+        </div>
+        {{if .OK}}
+        <div class="alert alert-success" style="margin-bottom: 1.25rem;">{{ T $.Language "Passkey configuration matches the current address." }}</div>
+        {{else}}
+        <div class="alert alert-error" style="margin-bottom: 1.25rem; display: block;">
+            {{if .DefaultDomain}}<div>{{ T $.Language "The public domain is still set to the default 'localhost' - passkeys will not work from other addresses." }}</div>{{end}}
+            {{if .DomainMismatch}}<div>{{ T $.Language "The configured domain does not match the address you are using now. Passkeys registered here will fail." }}</div>{{end}}
+            {{if .SchemeMismatch}}<div>{{ T $.Language "HTTP/HTTPS mismatch: enable the reverse proxy option if TLS is terminated by a proxy, or access the server over the configured scheme." }}</div>{{end}}
+            {{if .IPDomain}}<div>{{ T $.Language "Browsers do not allow passkeys on raw IP addresses - use a domain name." }}</div>{{end}}
+            {{if .InsecureOrigin}}<div>{{ T $.Language "Passkeys require HTTPS (except on localhost)." }}</div>{{end}}
+        </div>
+        {{end}}
+        {{end}}
+        {{if .NetworkEnvLock}}
+        <div class="alert alert-error" style="margin-bottom: 1.25rem;">{{ T .Language "Some of these settings are set by environment variables (FL_DOMAIN / FL_REVERSE_PROXY / FL_TRUSTED_PROXIES) and will be overridden on restart." }}</div>
+        {{end}}
+        <form method="POST" action="/settings/action/network">
+            <div class="form-group">
+                <label for="net_domain">{{ T .Language "Public Domain" }}</label>
+                <div style="display: flex; gap: 0.5rem;">
+                    <input type="text" id="net_domain" name="domain" value="{{.Config.Domain}}" placeholder="files.example.com" autocomplete="off" required style="flex: 1;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('net_domain').value = window.location.host; if (window.location.protocol === 'https:' && location.port === '') { document.getElementById('net_reverse_proxy').checked = true; }">{{ T .Language "Use current address" }}</button>
+                </div>
+                <span class="form-hint">{{ T .Language "Host name without https:// (add :port only if users must type it)." }}</span>
+            </div>
+            <div class="option-card" style="margin-bottom: 1.25rem;">
+                <div class="checkbox-group">
+                    <input type="checkbox" id="net_reverse_proxy" name="reverse_proxy" {{if .Config.ReverseProxy}}checked{{end}}>
+                    <label for="net_reverse_proxy">
+                        <strong>{{ T .Language "Running behind a reverse proxy (HTTPS terminated by proxy)" }}</strong>
+                    </label>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="net_trusted_proxies">{{ T .Language "Trusted proxy IPs / CIDR (optional)" }}</label>
+                <input type="text" id="net_trusted_proxies" name="trusted_proxies" value="{{range $i, $p := .Config.TrustedProxies}}{{if $i}}, {{end}}{{$p}}{{end}}" placeholder="127.0.0.1, 172.16.0.0/12" autocomplete="off">
+                <span class="form-hint">{{ T .Language "Used to read the real client IP from X-Forwarded-For (rate limiting, logs)." }}</span>
+            </div>
+            <button type="submit" class="btn btn-primary">{{ T .Language "Save Network Settings" }}</button>
+        </form>
         {{end}}
     </div>
 
@@ -395,7 +447,7 @@
 
     function copyGeneratedRecoveryCode(btn) {
         const code = document.getElementById('generatedRecoveryCodeText').innerText;
-        navigator.clipboard.writeText(code).then(() => {
+        window.flCopyText(code).then(() => {
             const span = btn.querySelector('span');
             if (span) {
                 const orig = span.innerText;
@@ -474,6 +526,11 @@
         statusEl.innerHTML = '<span class="spinner"></span> {{ T .Language "Waiting for device passkey prompt..." }}';
         
         try {
+            if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) {
+                throw new Error(window.isSecureContext === false
+                    ? "Passkeys require a secure (HTTPS) connection."
+                    : "This browser does not support passkeys.");
+            }
             const resp = await fetch('/webauthn/register/begin');
             if (!resp.ok) {
                 const errText = await resp.text();
@@ -522,7 +579,15 @@
             submitBtn.disabled = false;
             cancelBtn.disabled = false;
             statusEl.className = 'modal-status active error';
-            statusEl.innerText = err.message || '{{ T .Language "Registration failed" }}';
+            let msg = err.message || '{{ T .Language "Registration failed" }}';
+            if (err.name === 'InvalidStateError') {
+                msg = '{{ T .Language "This device already has a passkey registered for this account." }}';
+            } else if (err.name === 'SecurityError') {
+                msg = '{{ T .Language "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser." }}';
+            } else if (err.name === 'NotAllowedError') {
+                msg = '{{ T .Language "Passkey prompt was cancelled or timed out." }}';
+            }
+            statusEl.innerText = msg;
         }
     }
 

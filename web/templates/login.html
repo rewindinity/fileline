@@ -51,6 +51,11 @@ async function loginPasskey() {
     status.style.color = "#888";
     
     try {
+        if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.get) {
+            throw new Error(window.isSecureContext === false
+                ? "Passkeys require a secure (HTTPS) connection."
+                : "This browser does not support passkeys.");
+        }
         const resp = await fetch('/webauthn/login/begin');
         if (!resp.ok) {
             const errText = await resp.text();
@@ -109,7 +114,11 @@ async function loginPasskey() {
             return;
         }
         console.error(e);
-        status.innerText = "{{ T .Language "Error" }}: " + e.message;
+        let msg = e.message;
+        if (e.name === 'SecurityError') {
+            msg = "{{ T .Language "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser." }}";
+        }
+        status.innerText = "{{ T .Language "Error" }}: " + msg;
         status.style.color = "#ff5252";
     }
 }

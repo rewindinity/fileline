@@ -43,6 +43,7 @@ type Server struct {
 	tmpls         map[string]*template.Template
 	staticCache   map[string]*cachedStaticAsset
 	webAuthn      *webauthn.WebAuthn
+	cop           *http.CrossOriginProtection
 	// Temporary session stores (bounded with TTL and oldest-first eviction)
 	totpTempStore     ttlStore[string, string]               // username -> string (secret)
 	webAuthnTempStore ttlStore[string, webauthn.SessionData] // sessionID -> webauthn.SessionData
@@ -152,47 +153,9 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 	}
 	s.storage = st
 	s.initDrives(context.Background())
-	// Initialize WebAuthn
-	schema := "http"
-	if cfg.SSL || cfg.ReverseProxy {
-		schema = "https"
-	}
-	domain := cfg.Domain
-	// If domain does not contain a port and we are not behind a proxy with standard ports, append it
-	if !strings.Contains(domain, ":") && !cfg.ReverseProxy {
-		if (schema == "http" && cfg.Port != 80) || (schema == "https" && cfg.Port != 443) {
-			domain = fmt.Sprintf("%s:%d", domain, cfg.Port)
-		}
-	}
-	origin := fmt.Sprintf("%s://%s", schema, domain)
-	rpID := cfg.Domain
-	if h, _, err := net.SplitHostPort(rpID); err == nil {
-		rpID = h
-	}
-	if rpID == "" {
-		rpID = "localhost"
-	}
-	origins := []string{origin}
-	if rpID == "localhost" || rpID == "127.0.0.1" {
-		portStr := ""
-		if cfg.Port != 80 && cfg.Port != 443 && cfg.Port > 0 {
-			portStr = fmt.Sprintf(":%d", cfg.Port)
-		}
-		origins = append(origins,
-			fmt.Sprintf("%s://localhost%s", schema, portStr),
-			fmt.Sprintf("%s://127.0.0.1%s", schema, portStr),
-		)
-	}
-	wConfig := &webauthn.Config{
-		RPDisplayName: "FileLine",
-		RPID:          rpID, // RPID should not contain the port, just the domain
-		RPOrigins:     origins,
-	}
-	wa, err := webauthn.New(wConfig)
-	if err != nil {
-		logger.Error("Failed to initialize WebAuthn: %v", err)
-	}
-	s.webAuthn = wa
+	// Initialize WebAuthn (passkeys) from the public domain / reverse proxy settings
+	s.cop = http.NewCrossOriginProtection()
+	s.reloadWebAuthnLocked()
 
 	s.initStaticCache()
 
@@ -333,20 +296,14 @@ func (s *Server) routes() http.Handler {
 	// Main Dashboard route (render.go)
 	mux.HandleFunc("/", s.dashboardHandler)
 
-	cop := http.NewCrossOriginProtection()
+	cop := s.cop
+	if cop == nil {
+		cop = http.NewCrossOriginProtection()
+		s.cop = cop
+	}
 	s.mu.RLock()
 	if s.cfg != nil && s.cfg.Domain != "" {
-		schema := "http"
-		if s.cfg.SSL || s.cfg.ReverseProxy {
-			schema = "https"
-		}
-		domain := s.cfg.Domain
-		if !strings.Contains(domain, ":") && !s.cfg.ReverseProxy {
-			if (schema == "http" && s.cfg.Port != 80 && s.cfg.Port > 0) || (schema == "https" && s.cfg.Port != 443 && s.cfg.Port > 0) {
-				domain = fmt.Sprintf("%s:%d", domain, s.cfg.Port)
-			}
-		}
-		_ = cop.AddTrustedOrigin(fmt.Sprintf("%s://%s", schema, domain))
+		_ = cop.AddTrustedOrigin(publicOrigin(s.cfg))
 	}
 	s.mu.RUnlock()
 

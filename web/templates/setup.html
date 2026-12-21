@@ -131,6 +131,45 @@
         <hr style="border-color: var(--border-color); margin: 2rem 0;">
 
         <!-- Admin Account -->
+        <h2>{{ T .Language "Public Address & Reverse Proxy" }}</h2>
+        <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 1rem;">{{ T .Language "Passkeys only work when the public domain below exactly matches the address users type in the browser (e.g. files.example.com). Behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare) enable the reverse proxy option so HTTPS is assumed and the internal port is not added." }}</p>
+        <div class="form-group">
+            <label for="domain">{{ T .Language "Public Domain" }}</label>
+            <input type="text" id="domain" name="domain" value="{{if .Config}}{{.Config.Domain}}{{end}}" placeholder="files.example.com" autocomplete="off" required>
+            <span class="form-hint">{{ T .Language "Host name without https:// (add :port only if users must type it)." }}</span>
+        </div>
+        <div class="option-card" style="margin-bottom: 1.25rem;">
+            <div class="checkbox-group">
+                <input type="checkbox" id="reverse_proxy" name="reverse_proxy" {{if and .Config .Config.ReverseProxy}}checked{{end}}>
+                <label for="reverse_proxy"><strong>{{ T .Language "Running behind a reverse proxy (HTTPS terminated by proxy)" }}</strong></label>
+            </div>
+        </div>
+        <div class="form-group">
+            <label for="trusted_proxies">{{ T .Language "Trusted proxy IPs / CIDR (optional)" }}</label>
+            <input type="text" id="trusted_proxies" name="trusted_proxies" value="{{if .Config}}{{range $i, $p := .Config.TrustedProxies}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}" placeholder="127.0.0.1, 172.16.0.0/12" autocomplete="off">
+            <span class="form-hint">{{ T .Language "Used to read the real client IP from X-Forwarded-For (rate limiting, logs)." }}</span>
+        </div>
+        <p id="domain_hint" class="text-muted" style="font-size: 0.85rem;"></p>
+        <script>
+        (function () {
+            var d = document.getElementById('domain');
+            var rp = document.getElementById('reverse_proxy');
+            var hint = document.getElementById('domain_hint');
+            var cur = window.location.host;
+            var curHost = window.location.hostname;
+            // Pre-fill with the address the admin is using right now when the default "localhost" is still set.
+            if ((d.value === '' || d.value === 'localhost') && curHost !== 'localhost' && curHost !== '127.0.0.1') {
+                d.value = cur;
+                if (window.location.protocol === 'https:' && window.location.port === '') { rp.checked = true; d.value = curHost; }
+            }
+            hint.textContent = '{{ T .Language "Detected browser address" }}: ' + window.location.protocol + '//' + cur +
+                ({{if .ViaProxy}}true{{else}}false{{end}} ? ' ({{ T .Language "reverse proxy headers detected" }})' : '');
+            if ({{if .ViaProxy}}true{{else}}false{{end}} && !rp.checked) { rp.checked = true; }
+        })();
+        </script>
+
+        <hr style="border-color: var(--border-color); margin: 2rem 0;">
+
         <h2>{{ T .Language "Admin Account" }}</h2>
         <div class="form-group">
             <label for="username">{{ T .Language "Admin Username" }}</label>

@@ -596,6 +596,7 @@ type ConfigView struct {
 	SSL               bool        `json:"ssl"`
 	AllowInsecureHTTP bool        `json:"allow_insecure_http_dev"`
 	ReverseProxy      bool        `json:"reverse_proxy"`
+	TrustedProxies    []string    `json:"trusted_proxies,omitempty"`
 	DefaultDriveID    string      `json:"default_drive_id,omitempty"`
 	StorageType       string      `json:"storage_type"`
 	LocalStoragePath  string      `json:"local_storage_path"`
@@ -668,6 +669,7 @@ func (c *Config) SanitizedView() ConfigView {
 		SSL:               c.SSL,
 		AllowInsecureHTTP: c.AllowInsecureHTTP,
 		ReverseProxy:      c.ReverseProxy,
+		TrustedProxies:    append([]string(nil), c.TrustedProxies...),
 		DefaultDriveID:    c.DefaultDriveID,
 		StorageType:       c.StorageType,
 		LocalStoragePath:  c.LocalStoragePath,

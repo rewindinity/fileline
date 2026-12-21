@@ -289,6 +289,8 @@ func (s *Server) settingsActionHandler(w http.ResponseWriter, r *http.Request) {
 		s.settingsActionEmbed(w, r, user)
 	case "password":
 		s.settingsActionPassword(w, r, user)
+	case "network":
+		s.settingsActionNetwork(w, r, user)
 	default:
 		http.Redirect(w, r, "/settings", http.StatusSeeOther)
 	}
