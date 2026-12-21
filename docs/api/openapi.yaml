@@ -1,0 +1,1168 @@
+openapi: 3.1.0
+info:
+  title: FileLine HTTP API
+  version: "1"
+  summary: Self-hosted file sharing server.
+  description: |
+    FileLine is a web application first: most endpoints serve HTML pages and take HTML form posts,
+    answering with a redirect (`?success=` / `?error=` in the query string). A few endpoints return
+    JSON for the browser scripts. Human-readable pages per category are in docs/api/*.md.
+
+    Authentication is the `session` cookie (HS256 JWT, HttpOnly, SameSite=Lax, 24 h) set by
+    `/login`, `/login/2fa` or `/webauthn/login/finish`. Without it, protected endpoints redirect to
+    `/login`; before the first setup they redirect to `/setup`. Unsafe methods from another origin
+    are rejected (`403`) by cross-origin protection.
+  license:
+    name: MIT
+    url: https://github.com/rewindinity/fileline/blob/main/LICENSE
+servers:
+  - url: https://files.example.com
+    description: Your FileLine server
+security:
+  - session: []
+tags:
+  - name: Public
+    description: No session needed.
+  - name: Authentication
+    description: Setup wizard, login, two-factor login, password reset, passkey login.
+  - name: Files
+    description: Listing, editing, deleting and statistics.
+  - name: Uploads
+    description: Single-request and chunked uploads.
+  - name: Account
+    description: Password, TOTP, recovery code and passkeys of the logged-in user.
+  - name: Administration
+    description: Settings, users and storage tools. Endpoints marked admin reject subusers.
+
+paths:
+  # ---------------------------------------------------------------- Public
+  /f/{path}:
+    parameters:
+      - $ref: "#/components/parameters/FilePath"
+    get:
+      tags: [Public]
+      operationId: getSharedFile
+      summary: Preview page or contents of a shared file
+      description: |
+        Without query parameters: an HTML preview with Open Graph and oEmbed tags. `raw=1` serves
+        the bytes inline with range support; `download=1` serves them as an attachment. Private
+        files answer 404 unless the session belongs to the owner or an admin. S3 drives may
+        redirect to a short-lived presigned URL.
+      security: [{}, {session: []}]
+      parameters:
+        - name: raw
+          in: query
+          schema: {type: string, enum: ["1"]}
+        - name: download
+          in: query
+          schema: {type: string, enum: ["1"]}
+        - name: Range
+          in: header
+          schema: {type: string, example: "bytes=0-1048575"}
+      responses:
+        "200":
+          description: Preview page (text/html) or the file.
+          content:
+            text/html: {schema: {type: string}}
+            application/octet-stream: {schema: {type: string, format: binary}}
+        "206": {description: "Requested byte range."}
+        "302": {description: "Redirect to a presigned storage URL."}
+        "304": {description: "Not modified."}
+        "404": {$ref: "#/components/responses/HTMLNotFound"}
+    head:
+      tags: [Public]
+      operationId: headSharedFile
+      summary: Headers of a shared file
+      security: [{}, {session: []}]
+      responses:
+        "200": {description: "Headers only."}
+        "404": {description: "No such file, or private."}
+    options:
+      tags: [Public]
+      operationId: preflightSharedFile
+      summary: CORS preflight (any origin may stream public files)
+      security: [{}]
+      responses:
+        "204": {description: "CORS headers."}
+  /oembed:
+    get:
+      tags: [Public]
+      operationId: getOEmbed
+      summary: oEmbed description of a public file
+      security: [{}]
+      parameters:
+        - name: f
+          in: query
+          required: true
+          description: The file's URL path (the part after /f/).
+          schema: {type: string}
+      responses:
+        "200":
+          description: oEmbed rich response.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OEmbed"}
+        "404": {description: "No such public file."}
+  /health:
+    get:
+      tags: [Public]
+      operationId: getHealth
+      summary: Liveness and database check
+      security: [{}]
+      responses:
+        "200":
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: ok}
+        "503": {description: "Database unavailable."}
+  /robots.txt:
+    get:
+      tags: [Public]
+      operationId: getRobots
+      summary: robots.txt (disallows everything when block_indexing is on)
+      security: [{}]
+      responses:
+        "200":
+          description: robots.txt
+          content:
+            text/plain: {schema: {type: string}}
+  /logo:
+    get:
+      tags: [Public]
+      operationId: getLogo
+      summary: The custom logo or the default one (also served at /favicon.ico)
+      security: [{}]
+      responses:
+        "200":
+          description: Image.
+          content:
+            image/*: {schema: {type: string, format: binary}}
+  /favicon.ico:
+    get:
+      tags: [Public]
+      operationId: getFavicon
+      summary: Same as /logo
+      security: [{}]
+      responses:
+        "200":
+          description: Image.
+          content:
+            image/*: {schema: {type: string, format: binary}}
+  /static/{file}:
+    get:
+      tags: [Public]
+      operationId: getStatic
+      summary: Embedded CSS, fonts, icons and scripts
+      security: [{}]
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200": {description: "The asset."}
+        "304": {description: "Not modified."}
+        "404": {description: "No such asset."}
+
+  # ---------------------------------------------------------------- Authentication
+  /setup:
+    get:
+      tags: [Authentication]
+      operationId: getSetup
+      summary: First-run setup wizard (only before setup)
+      security: [{}]
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {description: "Already configured; redirect to /login."}
+    post:
+      tags: [Authentication]
+      operationId: postSetup
+      summary: Finish the first-run setup
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/SetupForm"}
+      responses:
+        "200": {description: "The form again with an error message."}
+        "302": {description: "Configured; redirect to /login."}
+        "403": {description: "Wrong or missing setup token."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "503": {description: "Database unavailable."}
+  /login:
+    get:
+      tags: [Authentication]
+      operationId: getLogin
+      summary: Login page
+      security: [{}]
+      parameters:
+        - $ref: "#/components/parameters/SuccessMessage"
+        - $ref: "#/components/parameters/ErrorMessage"
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+    post:
+      tags: [Authentication]
+      operationId: postLogin
+      summary: Log in with username and password
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        "302":
+          description: |
+            To `/` with the `session` cookie; to `/login/2fa` with a `2fa_session` cookie when the
+            account has TOTP; or back to `/login?error=...`.
+          headers:
+            Set-Cookie: {schema: {type: string}}
+        "400": {description: "Invalid form."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /login/2fa:
+    get:
+      tags: [Authentication]
+      operationId: getLogin2FA
+      summary: TOTP code page (after a password login)
+      security: [{}]
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {description: "No pending two-factor login; redirect to /login."}
+    post:
+      tags: [Authentication]
+      operationId: postLogin2FA
+      summary: Finish the login with a TOTP code
+      security: [{twoFactorSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, pattern: "^[0-9]{6}$"}
+      responses:
+        "302": {description: "To `/` with the `session` cookie, or back with an error."}
+        "400": {description: "Invalid form or expired two-factor session."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /reset-password:
+    get:
+      tags: [Authentication]
+      operationId: getResetPassword
+      summary: Reset a password with the recovery code (also /forgot-password)
+      security: [{}]
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+    post:
+      tags: [Authentication]
+      operationId: postResetPassword
+      summary: Set a new password using the recovery code
+      description: The recovery code is used up and every session of the account ends.
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/ResetPasswordForm"}
+      responses:
+        "200": {description: "The form again with an error message."}
+        "302": {description: "To /login with a success message."}
+        "400": {description: "Invalid form."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /forgot-password:
+    get:
+      tags: [Authentication]
+      operationId: getForgotPassword
+      summary: Alias of /reset-password
+      security: [{}]
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+    post:
+      tags: [Authentication]
+      operationId: postForgotPassword
+      summary: Alias of POST /reset-password
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/ResetPasswordForm"}
+      responses:
+        "302": {description: "To /login with a success message."}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: End the session
+      responses:
+        "302": {description: "To /login, with the session cookie cleared."}
+        "405": {description: "Only POST."}
+  /webauthn/login/begin:
+    get:
+      tags: [Authentication]
+      operationId: webAuthnLoginBegin
+      summary: Start a passkey login
+      security: [{}]
+      responses:
+        "200":
+          description: PublicKeyCredentialRequestOptions, plus a `wa_login_session` cookie.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/WebAuthnOptions"}}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /webauthn/login/finish:
+    post:
+      tags: [Authentication]
+      operationId: webAuthnLoginFinish
+      summary: Finish a passkey login
+      security: [{}]
+      requestBody:
+        required: true
+        description: The result of navigator.credentials.get(), serialised as JSON.
+        content:
+          application/json: {schema: {type: object}}
+      responses:
+        "200":
+          description: Logged in; `session` cookie set.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: ok}
+                  redirect: {type: string, example: /}
+        "400": {description: "Invalid assertion or expired login session."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+
+  # ---------------------------------------------------------------- Files
+  /:
+    get:
+      tags: [Files]
+      operationId: getDashboard
+      summary: Dashboard (upload form, recent files)
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {$ref: "#/components/responses/LoginRedirect"}
+        "503": {description: "Database unavailable."}
+  /files:
+    get:
+      tags: [Files]
+      operationId: listFiles
+      summary: File list
+      parameters:
+        - name: q
+          in: query
+          description: Search in names.
+          schema: {type: string}
+        - name: filter
+          in: query
+          description: Admins only; whose files to list.
+          schema: {type: string, enum: [own, others], default: own}
+        - name: cursor
+          in: query
+          description: Opaque page cursor from the previous page.
+          schema: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {$ref: "#/components/responses/LoginRedirect"}
+  /edit:
+    parameters:
+      - $ref: "#/components/parameters/FileID"
+    get:
+      tags: [Files]
+      operationId: getEditFile
+      summary: Edit page for one file
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {$ref: "#/components/responses/LoginRedirect"}
+        "404": {description: "No such file, or not yours."}
+    post:
+      tags: [Files]
+      operationId: editFile
+      summary: Change a file's name, URL path, privacy or statistics
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                custom_name: {type: string}
+                url_path: {$ref: "#/components/schemas/URLPath"}
+                is_private: {type: string, enum: ["on"], description: "Present means private."}
+                stats_enabled: {type: string, enum: ["on"]}
+                reset_stats: {type: string, enum: ["1"]}
+                action: {type: string, enum: [reset_stats]}
+      responses:
+        "302": {description: "Saved; back to the file list."}
+        "400": {description: "Invalid values."}
+        "404": {description: "No such file, or not yours."}
+        "409": {description: "URL path already in use."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+  /delete:
+    post:
+      tags: [Files]
+      operationId: deleteFile
+      summary: Delete a file and its stored object
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: integer}
+      responses:
+        "302": {description: "Deleted; back to the list."}
+        "303": {description: "Not a POST; redirect to /."}
+        "400": {description: "Invalid form."}
+        "401": {description: "No session."}
+        "404": {description: "No such file, or not yours."}
+  /api/files/stats:
+    get:
+      tags: [Files]
+      operationId: getFileStats
+      summary: Read statistics of one file
+      parameters:
+        - $ref: "#/components/parameters/FileID"
+      responses:
+        "200":
+          description: Statistics.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/FileStats"}}
+        "400": {description: "Invalid id."}
+        "401": {description: "No session."}
+        "403": {description: "Not your file."}
+        "404": {description: "No such file."}
+        "405": {description: "Only GET."}
+
+  # ---------------------------------------------------------------- Uploads
+  /upload:
+    post:
+      tags: [Uploads]
+      operationId: uploadFile
+      summary: Upload a file in one request
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                custom_name: {type: string}
+                url_path: {$ref: "#/components/schemas/URLPath"}
+                is_private: {type: string, enum: ["on"]}
+                stats_enabled: {type: string, enum: ["on"]}
+                drive_id: {type: string}
+      responses:
+        "302": {description: "Uploaded; back to the dashboard."}
+        "303": {description: "Redirect with an error message."}
+        "400": {description: "Invalid form or file name."}
+        "401": {description: "No session."}
+        "403": {description: "Quota exceeded or drive not allowed."}
+        "409": {description: "URL path already in use."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+  /api/upload/init:
+    post:
+      tags: [Uploads]
+      operationId: chunkUploadInit
+      summary: Start a chunked upload
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ChunkInit"}}
+      responses:
+        "200":
+          description: Upload reserved for one hour.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload_id]
+                properties:
+                  upload_id: {type: string}
+        "400": {description: "Invalid values (name, size, chunk count, drive, URL path)."}
+        "401": {description: "No session."}
+        "403": {description: "Quota exceeded or drive not allowed."}
+        "409": {description: "URL path already in use."}
+        "413": {description: "File larger than max_upload_size_mb, or body too large."}
+        "429": {description: "Five uploads already in progress."}
+  /api/upload/chunk:
+    post:
+      tags: [Uploads]
+      operationId: chunkUpload
+      summary: Send one chunk
+      parameters:
+        - name: upload_id
+          in: query
+          description: Alternative to the form field.
+          schema: {type: string}
+        - name: chunk_index
+          in: query
+          description: Alternative to the form field.
+          schema: {type: integer, minimum: 0}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [chunk]
+              properties:
+                upload_id: {type: string}
+                chunk_index: {type: integer, minimum: 0}
+                chunk: {type: string, format: binary, description: "At most chunk_size_mb. Send after the other fields."}
+      responses:
+        "200": {$ref: "#/components/responses/Success"}
+        "400": {description: "Missing fields, bad index or size."}
+        "401": {description: "No session."}
+        "404": {description: "Unknown or expired upload."}
+        "413": {description: "Chunk too large."}
+  /api/upload/complete:
+    post:
+      tags: [Uploads]
+      operationId: chunkUploadComplete
+      summary: Finish a chunked upload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id]
+              properties:
+                upload_id: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Success"}
+        "400": {description: "Chunks missing or size mismatch."}
+        "401": {description: "No session."}
+        "403": {description: "Quota exceeded."}
+        "404": {description: "Unknown or expired upload."}
+        "409": {description: "URL path already in use."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+
+  # ---------------------------------------------------------------- Account
+  /settings/account:
+    get:
+      tags: [Account]
+      operationId: getAccountSettings
+      summary: Account page (password, 2FA, passkeys, recovery code)
+      parameters:
+        - $ref: "#/components/parameters/SuccessMessage"
+        - $ref: "#/components/parameters/ErrorMessage"
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {$ref: "#/components/responses/LoginRedirect"}
+  /settings/password:
+    post:
+      tags: [Account]
+      operationId: changePassword
+      summary: Change the password (ends all other sessions)
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/PasswordChangeForm"}
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "303": {$ref: "#/components/responses/FormRedirect"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+  /settings/2fa/generate:
+    post:
+      tags: [Account]
+      operationId: totpGenerate
+      summary: Create a new TOTP secret to scan
+      responses:
+        "200":
+          description: Secret and otpauth URL (shown as a QR code).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: {type: string}
+                  url: {type: string, example: "otpauth://totp/FileLine:admin?secret=..."}
+        "401": {description: "No session."}
+        "405": {description: "Only POST."}
+  /settings/2fa/verify:
+    post:
+      tags: [Account]
+      operationId: totpVerify
+      summary: Turn TOTP on with a code from the new secret
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/CodeForm"}
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "303": {$ref: "#/components/responses/FormRedirect"}
+        "400": {description: "Invalid form."}
+  /settings/2fa/disable:
+    post:
+      tags: [Account]
+      operationId: totpDisable
+      summary: Turn TOTP off
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/CodeForm"}
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "303": {$ref: "#/components/responses/FormRedirect"}
+        "400": {description: "Invalid form."}
+  /settings/recovery/generate:
+    post:
+      tags: [Account]
+      operationId: recoveryGenerate
+      summary: Create a new recovery code (re-authentication required)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RecoveryForm"}
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/RecoveryForm"}
+      responses:
+        "200":
+          description: JSON requests get the code directly.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: ok}
+                  recovery_code: {type: string}
+        "302": {description: "Form requests; the code is shown once on the account page."}
+        "400": {description: "Invalid request."}
+        "403": {description: "Wrong password or TOTP code."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+  /settings/recovery/ack:
+    post:
+      tags: [Account]
+      operationId: recoveryAck
+      summary: Confirm the shown recovery code was saved
+      responses:
+        "200": {description: "Acknowledged."}
+        "405": {description: "Only POST."}
+  /webauthn/register/begin:
+    get:
+      tags: [Account]
+      operationId: webAuthnRegisterBegin
+      summary: Start adding a passkey
+      responses:
+        "200":
+          description: PublicKeyCredentialCreationOptions.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/WebAuthnOptions"}}
+        "404": {description: "No such user."}
+  /webauthn/register/finish:
+    post:
+      tags: [Account]
+      operationId: webAuthnRegisterFinish
+      summary: Finish adding a passkey
+      parameters:
+        - name: name
+          in: query
+          description: Label for the passkey.
+          schema: {type: string}
+      requestBody:
+        required: true
+        description: The result of navigator.credentials.create(), serialised as JSON.
+        content:
+          application/json: {schema: {type: object}}
+      responses:
+        "200":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: ok}
+        "400": {description: "Invalid attestation or expired registration."}
+        "404": {description: "No such user."}
+        "413": {$ref: "#/components/responses/TooLarge"}
+  /settings/webauthn/rename:
+    post:
+      tags: [Account]
+      operationId: webAuthnRename
+      summary: Rename a passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PasskeyRename"}
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/PasskeyRename"}
+      responses:
+        "200": {description: "Renamed (JSON requests)."}
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "400": {description: "Invalid request."}
+        "404": {description: "No such passkey."}
+  /settings/webauthn/delete:
+    post:
+      tags: [Account]
+      operationId: webAuthnDelete
+      summary: Remove a passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PasskeyID"}
+          application/x-www-form-urlencoded:
+            schema: {$ref: "#/components/schemas/PasskeyID"}
+      responses:
+        "200": {description: "Removed (JSON requests)."}
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "400": {description: "Invalid request."}
+        "404": {description: "No such passkey."}
+
+  # ---------------------------------------------------------------- Administration
+  /settings:
+    get:
+      tags: [Administration]
+      operationId: getSettings
+      summary: Settings overview
+      parameters:
+        - $ref: "#/components/parameters/SuccessMessage"
+        - $ref: "#/components/parameters/ErrorMessage"
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {$ref: "#/components/responses/LoginRedirect"}
+  /settings/appearance:
+    get:
+      tags: [Administration]
+      operationId: getAppearanceSettings
+      summary: Theme, language, accent and (admin) logo, indexing, compression
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {$ref: "#/components/responses/LoginRedirect"}
+  /settings/embed:
+    get:
+      tags: [Administration]
+      operationId: getEmbedSettings
+      summary: Link preview (embed) settings of the user
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {$ref: "#/components/responses/LoginRedirect"}
+  /settings/storage:
+    get:
+      tags: [Administration]
+      operationId: getStorageSettings
+      summary: Storage drives and upload limits (admin)
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {description: "Not logged in, or not an admin."}
+  /settings/subusers:
+    get:
+      tags: [Administration]
+      operationId: getSubusersSettings
+      summary: Users and quotas (admin)
+      responses:
+        "200": {$ref: "#/components/responses/HTMLPage"}
+        "302": {description: "Not logged in, or not an admin."}
+  /settings/action/{action}:
+    post:
+      tags: [Administration]
+      operationId: saveSettings
+      summary: Save one settings form
+      description: |
+        `appearance` (global fields admin only), `embed` and `password` are for every user;
+        `storage`, `network`, `indexing` and `compression` are admin only. Field lists are in
+        docs/api/administration.md.
+      parameters:
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [storage, appearance, indexing, compression, embed, password, network]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {type: object, additionalProperties: {type: string}}
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                custom_logo_file: {type: string, format: binary, description: "appearance only, max 5 MB"}
+              additionalProperties: {type: string}
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "303": {$ref: "#/components/responses/FormRedirect"}
+  /settings/appearance/remove_logo:
+    post:
+      tags: [Administration]
+      operationId: removeLogo
+      summary: Restore the default logo (admin)
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+  /settings/users/add:
+    post:
+      tags: [Administration]
+      operationId: addUser
+      summary: Create a subuser (admin)
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [new_username, new_password]
+              properties:
+                new_username: {type: string}
+                new_password: {type: string, format: password}
+                new_quota: {type: integer, description: "MB, 0 = unlimited"}
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "303": {$ref: "#/components/responses/FormRedirect"}
+        "400": {description: "Invalid form."}
+  /settings/users/delete:
+    post:
+      tags: [Administration]
+      operationId: deleteUser
+      summary: Delete a subuser (admin)
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [username]
+              properties:
+                username: {type: string}
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "303": {$ref: "#/components/responses/FormRedirect"}
+        "400": {description: "Invalid form."}
+  /settings/users/quota:
+    post:
+      tags: [Administration]
+      operationId: setUserQuota
+      summary: Change a subuser's quota (admin)
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [username, quota_mb]
+              properties:
+                username: {type: string}
+                quota_mb: {type: integer, description: "0 = unlimited"}
+      responses:
+        "302": {$ref: "#/components/responses/FormRedirect"}
+        "303": {$ref: "#/components/responses/FormRedirect"}
+        "400": {description: "Invalid form."}
+  /api/admin/storage/scan:
+    get:
+      tags: [Administration]
+      operationId: scanStorage
+      summary: List stored objects that are not in the database (admin)
+      parameters:
+        - name: drive_id
+          in: query
+          description: One drive; empty scans every listable drive.
+          schema: {type: string}
+      responses:
+        "200":
+          description: Unknown objects.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  files:
+                    type: [array, "null"]
+                    items: {$ref: "#/components/schemas/ScannedFile"}
+        "403": {$ref: "#/components/responses/AdminOnly"}
+        "405": {description: "Only GET."}
+        "500": {description: "Database error."}
+  /api/admin/storage/import:
+    post:
+      tags: [Administration]
+      operationId: importStorage
+      summary: Create records for objects found by a scan (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: object
+                    required: [drive_id, key]
+                    properties:
+                      drive_id: {type: string}
+                      key: {type: string}
+      responses:
+        "200":
+          description: Result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  imported: {type: integer}
+                  failed: {type: integer}
+                  errors: {type: array, items: {type: string}}
+        "400": {description: "Invalid JSON or no files."}
+        "403": {$ref: "#/components/responses/AdminOnly"}
+        "405": {description: "Only POST."}
+        "500": {description: "Database error."}
+  /api/admin/storage/test_s3:
+    post:
+      tags: [Administration]
+      operationId: testS3
+      summary: Test S3 credentials (admin)
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/S3Test"}}
+      responses:
+        "200":
+          description: Bucket reachable.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean, const: true}
+                  message: {type: string}
+        "400":
+          description: Invalid request or connection failed.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ErrorJSON"}}
+        "403": {$ref: "#/components/responses/AdminOnly"}
+        "405": {description: "Only POST."}
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session
+      description: HS256 JWT set by the login endpoints.
+    twoFactorSession:
+      type: apiKey
+      in: cookie
+      name: 2fa_session
+      description: Short-lived cookie between the password step and the TOTP step.
+  parameters:
+    FilePath:
+      name: path
+      in: path
+      required: true
+      schema: {$ref: "#/components/schemas/URLPath"}
+    FileID:
+      name: id
+      in: query
+      required: true
+      schema: {type: integer, minimum: 1}
+    SuccessMessage:
+      name: success
+      in: query
+      description: Message shown after a successful form post.
+      schema: {type: string}
+    ErrorMessage:
+      name: error
+      in: query
+      description: Message shown after a failed form post.
+      schema: {type: string}
+  responses:
+    HTMLPage:
+      description: HTML page.
+      content:
+        text/html: {schema: {type: string}}
+    HTMLNotFound:
+      description: Not found page (also used for private files).
+      content:
+        text/html: {schema: {type: string}}
+    LoginRedirect:
+      description: Not logged in (to /login) or not set up yet (to /setup).
+    FormRedirect:
+      description: Back to the form's page with `?success=...` or `?error=...`.
+    TooLarge:
+      description: Request body too large.
+    RateLimited:
+      description: Too many attempts from this client; try again later.
+    AdminOnly:
+      description: Admin only.
+    Success:
+      description: Done.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: {type: boolean, const: true}
+  schemas:
+    URLPath:
+      type: string
+      pattern: "^[A-Za-z0-9._~-]{1,128}$"
+      description: The part of the share link after /f/.
+    OEmbed:
+      type: object
+      properties:
+        version: {type: string, const: "1.0"}
+        type: {type: string, const: rich}
+        title: {type: string}
+        provider_name: {type: string}
+        provider_url: {type: string, format: uri}
+      additionalProperties: true
+    DeviceStat:
+      type: object
+      properties:
+        count: {type: integer}
+        percentage: {type: number}
+    FileStats:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        url_path: {type: string}
+        stats_enabled: {type: boolean}
+        total_reads: {type: integer}
+        reads_24h: {type: integer}
+        last_read_at: {type: [string, "null"], format: date-time}
+        last_read_formatted: {type: string}
+        mobile: {$ref: "#/components/schemas/DeviceStat"}
+        pc: {$ref: "#/components/schemas/DeviceStat"}
+        tablet: {$ref: "#/components/schemas/DeviceStat"}
+        bots: {$ref: "#/components/schemas/DeviceStat"}
+        unknown: {$ref: "#/components/schemas/DeviceStat"}
+    ChunkInit:
+      type: object
+      required: [file_name, total_size, total_chunks]
+      properties:
+        file_name: {type: string}
+        total_size: {type: integer, minimum: 1}
+        total_chunks:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: Must equal ceil(total_size / chunk size); the chunk size is chunk_size_mb (default 10 MB).
+        is_private: {type: boolean}
+        stats_enabled: {type: boolean}
+        custom_name: {type: string}
+        url_path: {$ref: "#/components/schemas/URLPath"}
+        drive_id: {type: string}
+    SetupForm:
+      type: object
+      required: [setup_token, username, password]
+      properties:
+        setup_token: {type: string}
+        username: {type: string}
+        password: {type: string, format: password}
+        db_type: {type: string, enum: [sqlite, postgres]}
+        sqlite_url: {type: string}
+        pg_host: {type: string}
+        pg_port: {type: string}
+        pg_user: {type: string}
+        pg_password: {type: string, format: password}
+        pg_db: {type: string}
+        pg_sslmode: {type: string}
+        storage_type: {type: string, enum: [local, s3]}
+        local_path: {type: string}
+        s3_endpoint: {type: string}
+        s3_region: {type: string}
+        s3_bucket: {type: string}
+        s3_access_key: {type: string}
+        s3_secret_key: {type: string, format: password}
+        s3_protocol: {type: string, enum: [https, http]}
+        s3_skip_ssl_verify: {type: string}
+    ResetPasswordForm:
+      type: object
+      required: [username, recovery_code, new_password, confirm_password]
+      properties:
+        username: {type: string}
+        recovery_code: {type: string}
+        new_password: {type: string, format: password}
+        confirm_password: {type: string, format: password}
+    PasswordChangeForm:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, format: password}
+        new_password: {type: string, format: password}
+    CodeForm:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string, pattern: "^[0-9]{6}$"}
+    RecoveryForm:
+      type: object
+      properties:
+        current_password: {type: string, format: password}
+        password: {type: string, format: password, description: "Alias of current_password."}
+        totp_code: {type: string, description: "Required when TOTP is on."}
+        code: {type: string, description: "Alias of totp_code."}
+    PasskeyID:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    PasskeyRename:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+    WebAuthnOptions:
+      type: object
+      description: WebAuthn options as produced by go-webauthn (wrapped in `publicKey`).
+      properties:
+        publicKey: {type: object}
+    ScannedFile:
+      type: object
+      properties:
+        drive_id: {type: string}
+        drive_name: {type: string}
+        drive_type: {type: string, enum: [local, s3]}
+        key: {type: string}
+        size: {type: integer}
+        formatted_size: {type: string}
+    S3Test:
+      type: object
+      required: [s3_bucket]
+      properties:
+        drive_id: {type: string, description: "With an empty s3_secret_key, reuse this drive's saved secret."}
+        s3_endpoint: {type: string}
+        s3_region: {type: string}
+        s3_bucket: {type: string}
+        s3_access_key: {type: string}
+        s3_secret_key: {type: string, format: password}
+        s3_protocol: {type: string, enum: [https, http]}
+        s3_skip_ssl_verify: {type: boolean}
+    ErrorJSON:
+      type: object
+      properties:
+        success: {type: boolean, const: false}
+        error: {type: string}

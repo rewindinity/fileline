@@ -1,0 +1,73 @@
+# Architecture
+
+FileLine is a Go HTTP server that renders HTML pages from embedded templates and stores file
+metadata in SQL and file contents in local or S3 storage. The current file and symbol map is
+`.codemap/CODEMAP.md`.
+
+## Packages
+
+| Package | Responsibility |
+|---|---|
+| `cmd/server` | Entry point: flags, config path resolution, `-healthcheck`, graceful shutdown |
+| `internal/config` | `Config`: load/save `config.json`, environment overrides (`FL_*`), defaults, key generation, drives |
+| `internal/server` | Everything HTTP: routes (`server.go`), login/sessions/2FA/passkeys (`auth.go`, `security.go`), uploads (`upload.go`), file pages and downloads (`files.go`), settings and users (`settings.go`), storage import (`import.go`), rate limiting, minifying, security headers |
+| `internal/db` | SQLite (`modernc.org/sqlite`, pure Go) or PostgreSQL (`pgx`): schema migrations, users, files, read statistics, TOTP secret encryption |
+| `internal/storage` | `Provider` interface with `LocalProvider` (sandboxed with `os.Root`) and `S3Provider` (AWS SDK v2); staged (chunked) uploads, ranges, listing |
+| `internal/auth` | WebAuthn user adapter for `go-webauthn` |
+| `internal/translations` | UI strings in 9 languages (`*.json`), embedded |
+| `internal/logger` | Levelled logging with sanitising of user input |
+| `web` | Embedded templates (`web/templates`) and static assets (`web/static`) |
+
+## Request flow
+
+```text
+client ─▶ recovery ─▶ logging ─▶ security headers ─▶ indexing protection ─▶ body size limit
+       ─▶ cross-origin protection ─▶ mux
+                                                                                    │
+                    public routes (/f/, /oembed, /login, /setup, ...) ◀──────────────┤
+                    requireAuth(handler): setup done? valid session? ◀───────────────┘
+```
+
+- **Before setup** every protected route redirects to `/setup`, which needs the one-time token
+  printed at start-up.
+- **Sessions** are HS256 JWTs in the `session` cookie (HttpOnly, SameSite=Lax, Secure behind
+  HTTPS, 24 h). Each user has a session version; changing the password or the 2FA setup bumps
+  it and invalidates every older cookie.
+- **Headers**: a strict Content-Security-Policy, `X-Frame-Options`, `nosniff`, HSTS (with HTTPS),
+  `Referrer-Policy`, `Permissions-Policy`, and `X-Robots-Tag` when `block_indexing` is on.
+- **CSRF**: state-changing requests are checked by Go's `http.CrossOriginProtection`
+  (`Sec-Fetch-Site`/`Origin`), with the configured public origin trusted.
+- **2FA**: TOTP (secrets encrypted with AES-GCM using `data_key`), WebAuthn passkeys and one
+  recovery code. Passwords use bcrypt. Login, 2FA and reset attempts are rate limited per client IP
+  (`trusted_proxies` decides when `X-Forwarded-For` is believed).
+
+## Files and uploads
+
+- Small files go through `POST /upload` (multipart). Files above `chunk_threshold_mb` are sent by
+  the browser in chunks: `init` reserves an upload (max 5 per user, 1 h TTL), `chunk` streams each
+  piece into a staged upload (`chunks_dir` on disk, or S3 multipart), `complete` checks size and
+  quota, moves the object into place and records it.
+- Every file gets a short `url_path`; `/f/<url_path>` shows a preview page with Open Graph and
+  oEmbed tags, `?raw=1` serves the bytes (with HTTP ranges) and `?download=1` forces a download.
+  Private files answer 404 to everyone but the owner and admins.
+- Reads are recorded (device type from the User-Agent, bots separated) by a batching writer, for
+  the per-file statistics.
+- A background janitor removes expired chunk uploads.
+
+## Storage drives
+
+The primary storage (`storage_type`) plus any number of extra `drives` (local or S3). Admins can
+assign drives and quotas to subusers, scan a drive for objects that are not in the database, and
+import them.
+
+## Database
+
+Tables: `users` (role `admin` or subuser, quota, 2FA and passkey data, session version), `files`
+(owner, drive, storage key, `url_path`, privacy, stats flag), `file_reads`. Migrations in
+`internal/db/migrations.go` run at start-up for both SQLite (WAL mode) and PostgreSQL.
+
+## Secrets in `config.json`
+
+`jwt_key` signs sessions; `data_key` encrypts TOTP secrets. Both are generated on first start if
+missing (or come from `FL_JWT_KEY` / `FL_DATA_KEY`). Losing `data_key` disables everyone's TOTP;
+changing `jwt_key` logs everyone out.
