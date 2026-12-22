@@ -1327,3 +1327,35 @@ input[type="file"]::file-selector-button:hover {
     justify-content: center;
   }
 }
+
+/* Link settings (password, limit, expiry) and their badges in file lists */
+.link-options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0 1.25rem;
+}
+label.link-option-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  font-weight: 400;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.link-option-check input[type="checkbox"] {
+  width: auto;
+  flex-shrink: 0;
+}
+.badge-link,
+.badge-ended {
+  margin-left: 0.25rem;
+}
+.badge-link {
+  background: var(--accent-light);
+  color: var(--accent-primary);
+}
+.badge-ended {
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--error);
+}

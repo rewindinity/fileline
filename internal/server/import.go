@@ -268,7 +268,7 @@ func (s *Server) adminImportStorageHandler(w http.ResponseWriter, r *http.Reques
 		}
 
 		// Slugify URLPath with collision resolution
-		urlPath := slugifyURLPath(entry.Key)
+		urlPath := s.defaultURLPath(entry.Key, nil)
 		if err := validateURLPath(urlPath); err != nil {
 			urlPath = slugifyURLPath("file")
 		}

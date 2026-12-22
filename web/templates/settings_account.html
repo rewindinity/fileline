@@ -99,7 +99,11 @@
                 <form method="POST" action="/settings/2fa/verify" class="totp-verify-form">
                     <div class="form-group" style="flex: 1; margin-bottom: 0;">
                         <label for="code">{{ T .Language "Verification Code" }}</label>
-                        <input type="text" id="code" name="code" placeholder="123456" required>
+                        <input type="text" id="code" name="code" placeholder="123456" inputmode="numeric" autocomplete="one-time-code" required>
+                    </div>
+                    <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                        <label for="totp_current_password">{{ T .Language "Current Password" }}</label>
+                        <input type="password" id="totp_current_password" name="current_password" autocomplete="current-password" required>
                     </div>
                     <button type="submit" class="btn btn-primary">{{ T .Language "Verify & Enable" }}</button>
                 </form>
@@ -156,6 +160,81 @@
             <p class="text-muted" id="noPasskeysMsg">{{ T .Language "No passkeys registered." }}</p>
         {{end}}
 
+        <hr style="border-color: var(--border-color); margin: 2rem 0;">
+
+        <!-- API Tokens -->
+        <h3 id="api-tokens" class="text-muted" style="font-size: 1rem; margin-bottom: 0.5rem;">{{ T .Language "API Tokens" }}</h3>
+        <p class="text-muted" style="margin-bottom: 1rem; font-size: 0.9rem;">{{ T .Language "Tokens let scripts and apps use FileLine without your password. They only reach your own files." }}</p>
+        {{if .APITokens}}
+        <div class="table-responsive" style="margin-bottom: 1.5rem;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>{{ T .Language "Token Name" }}</th>
+                        <th>{{ T .Language "Permissions" }}</th>
+                        <th>{{ T .Language "Last used" }}</th>
+                        <th>{{ T .Language "Expires" }}</th>
+                        <th style="text-align: right;">{{ T .Language "Action" }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{range .APITokens}}
+                    <tr>
+                        <td style="font-weight: 500; overflow-wrap: anywhere;">{{.Name}}</td>
+                        <td>{{range .Scopes}}<div>{{if eq . "upload"}}{{ T $.Language "Upload files" }}{{else if eq . "read"}}{{ T $.Language "List and download files" }}{{else if eq . "manage"}}{{ T $.Language "Edit and delete files" }}{{end}}</div>{{end}}</td>
+                        <td>{{if .LastUsed}}{{FormatTime .LastUsed}}{{else}}{{ T $.Language "Never" }}{{end}}</td>
+                        <td>{{if .Expired}}<span class="badge badge-ended" style="margin-left: 0;">{{ T $.Language "Expired" }}</span>{{else if .ExpiresAt}}{{FormatTime .ExpiresAt}}{{else}}{{ T $.Language "Never" }}{{end}}</td>
+                        <td style="text-align: right;">
+                            <form method="POST" action="/settings/tokens/delete" style="margin: 0;" onsubmit="return confirm('{{ T $.Language "Revoke this token? Scripts that use it stop working at once." }}')">
+                                <input type="hidden" name="id" value="{{.ID}}">
+                                <button type="submit" class="btn btn-danger btn-sm">{{ T $.Language "Revoke" }}</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+        {{end}}
+        <form id="createTokenForm" onsubmit="createToken(event)">
+            <div class="settings-grid-3" style="margin-bottom: 0;">
+                <div class="form-group">
+                    <label for="token_name">{{ T .Language "Token Name" }}</label>
+                    <input type="text" id="token_name" maxlength="64" autocomplete="off" required>
+                </div>
+                <div class="form-group">
+                    <label for="token_expires">{{ T .Language "Expires" }}</label>
+                    <select id="token_expires">
+                        <option value="30">{{ T .Language "After 30 days" }}</option>
+                        <option value="90" selected>{{ T .Language "After 90 days" }}</option>
+                        <option value="365">{{ T .Language "After 1 year" }}</option>
+                        <option value="0">{{ T .Language "Never" }}</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="token_current_password">{{ T .Language "Current Password" }}</label>
+                    <input type="password" id="token_current_password" autocomplete="current-password" required>
+                </div>
+            </div>
+            <div style="margin-bottom: 1rem;">
+                <label class="link-option-check"><input type="checkbox" name="scope" value="upload" checked> {{ T .Language "Upload files" }}</label>
+                <label class="link-option-check"><input type="checkbox" name="scope" value="read"> {{ T .Language "List and download files" }}</label>
+                <label class="link-option-check"><input type="checkbox" name="scope" value="manage"> {{ T .Language "Edit and delete files" }}</label>
+            </div>
+            <button type="submit" class="btn btn-primary">{{ T .Language "Create Token" }}</button>
+        </form>
+        <div id="newTokenArea" style="display: none; margin-top: 1.25rem; background: var(--bg-base); padding: 1.25rem; border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+            <p class="text-muted" style="margin-bottom: 0.75rem; font-size: 0.9rem;">{{ T .Language "Copy this token now. It will not be shown again." }}</p>
+            <code id="newTokenText" style="display: block; font-family: monospace; font-weight: 700; color: var(--accent-primary); word-break: break-all; margin-bottom: 0.75rem;"></code>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="copyNewToken(this)">
+                <img src="/static/icons/bx-copy.svg" alt="" style="width: 16px; filter: brightness(0) invert(0.8);">
+                <span>{{ T .Language "Copy" }}</span>
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="window.location.assign('/settings/account')">{{ T .Language "I have saved this token" }}</button>
+            </div>
+        </div>
+
         {{if eq .User.Role "admin"}}
         <hr style="border-color: var(--border-color); margin: 2rem 0;">
 
@@ -175,6 +254,58 @@
             </div>
             <button type="submit" class="btn btn-primary">{{ T .Language "Save Indexing Settings" }}</button>
         </form>
+
+        <hr style="border-color: var(--border-color); margin: 2rem 0;">
+
+        <!-- Public Domain & Reverse Proxy (Admin Only) -->
+        <h3 id="network" class="text-muted" style="font-size: 1rem; margin-bottom: 0.75rem;">{{ T .Language "Public Address & Reverse Proxy (Admin Only)" }}</h3>
+        <p class="text-muted" style="margin-bottom: 1rem; font-size: 0.9rem;">{{ T .Language "Passkeys only work when the public domain below exactly matches the address users type in the browser (e.g. files.example.com). Behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare) enable the reverse proxy option so HTTPS is assumed and the internal port is not added." }}</p>
+        {{with .PasskeyStatus}}
+        <div class="option-card" style="margin-bottom: 1.25rem; font-size: 0.875rem;">
+            <div><strong>{{ T $.Language "Passkey relying party ID" }}:</strong> <code>{{.RPID}}</code></div>
+            <div><strong>{{ T $.Language "Expected browser origin" }}:</strong> <code>{{.Origin}}</code></div>
+            <div><strong>{{ T $.Language "Detected browser address" }}:</strong> <code>{{.Detected.Scheme}}://{{.Detected.Host}}</code>
+                {{if .Detected.ViaProxy}}<span class="text-muted">({{ T $.Language "reverse proxy headers detected" }})</span>{{end}}</div>
+        </div>
+        {{if .OK}}
+        <div class="alert alert-success" style="margin-bottom: 1.25rem;">{{ T $.Language "Passkey configuration matches the current address." }}</div>
+        {{else}}
+        <div class="alert alert-error" style="margin-bottom: 1.25rem; display: block;">
+            {{if .DefaultDomain}}<div>{{ T $.Language "The public domain is still set to the default 'localhost' - passkeys will not work from other addresses." }}</div>{{end}}
+            {{if .DomainMismatch}}<div>{{ T $.Language "The configured domain does not match the address you are using now. Passkeys registered here will fail." }}</div>{{end}}
+            {{if .SchemeMismatch}}<div>{{ T $.Language "HTTP/HTTPS mismatch: enable the reverse proxy option if TLS is terminated by a proxy, or access the server over the configured scheme." }}</div>{{end}}
+            {{if .IPDomain}}<div>{{ T $.Language "Browsers do not allow passkeys on raw IP addresses - use a domain name." }}</div>{{end}}
+            {{if .InsecureOrigin}}<div>{{ T $.Language "Passkeys require HTTPS (except on localhost)." }}</div>{{end}}
+        </div>
+        {{end}}
+        {{end}}
+        {{if .NetworkEnvLock}}
+        <div class="alert alert-error" style="margin-bottom: 1.25rem;">{{ T .Language "Some of these settings are set by environment variables (FL_DOMAIN / FL_REVERSE_PROXY / FL_TRUSTED_PROXIES) and will be overridden on restart." }}</div>
+        {{end}}
+        <form method="POST" action="/settings/action/network">
+            <div class="form-group">
+                <label for="net_domain">{{ T .Language "Public Domain" }}</label>
+                <div style="display: flex; gap: 0.5rem;">
+                    <input type="text" id="net_domain" name="domain" value="{{.Config.Domain}}" placeholder="files.example.com" autocomplete="off" required style="flex: 1;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('net_domain').value = window.location.host; if (window.location.protocol === 'https:' && location.port === '') { document.getElementById('net_reverse_proxy').checked = true; }">{{ T .Language "Use current address" }}</button>
+                </div>
+                <span class="form-hint">{{ T .Language "Host name without https:// (add :port only if users must type it)." }}</span>
+            </div>
+            <div class="option-card" style="margin-bottom: 1.25rem;">
+                <div class="checkbox-group">
+                    <input type="checkbox" id="net_reverse_proxy" name="reverse_proxy" {{if .Config.ReverseProxy}}checked{{end}}>
+                    <label for="net_reverse_proxy">
+                        <strong>{{ T .Language "Running behind a reverse proxy (HTTPS terminated by proxy)" }}</strong>
+                    </label>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="net_trusted_proxies">{{ T .Language "Trusted proxy IPs / CIDR (optional)" }}</label>
+                <input type="text" id="net_trusted_proxies" name="trusted_proxies" value="{{range $i, $p := .Config.TrustedProxies}}{{if $i}}, {{end}}{{$p}}{{end}}" placeholder="127.0.0.1, 172.16.0.0/12" autocomplete="off">
+                <span class="form-hint">{{ T .Language "Used to read the real client IP from X-Forwarded-For (rate limiting, logs)." }}</span>
+            </div>
+            <button type="submit" class="btn btn-primary">{{ T .Language "Save Network Settings" }}</button>
+        </form>
         {{end}}
     </div>
 
@@ -191,6 +322,10 @@
             </div>
             <form id="registerPasskeyForm" onsubmit="handleRegisterPasskeySubmit(event)">
                 <div class="modal-body">
+                    <div class="form-group">
+                        <label for="regPasskeyPassword">{{ T .Language "Current Password" }}</label>
+                        <input type="password" id="regPasskeyPassword" autocomplete="current-password" required>
+                    </div>
                     <div class="form-group" style="margin-bottom: 0;">
                         <label for="regPasskeyName">{{ T .Language "Passkey Name" }}</label>
                         <input type="text" id="regPasskeyName" placeholder="" autocomplete="off">
@@ -393,9 +528,48 @@
         }
     }
 
+    // API Tokens
+    async function createToken(event) {
+        event.preventDefault();
+        const password = document.getElementById('token_current_password');
+        const messages = {
+            'Choose at least one permission': '{{ T .Language "Choose at least one permission" }}',
+            'Incorrect current password or 2FA code': '{{ T .Language "Incorrect current password or 2FA code" }}',
+            'Too many failed attempts. Please try again later.': '{{ T .Language "Too many failed attempts. Please try again later." }}',
+            'Too many API tokens. Revoke one first.': '{{ T .Language "Too many API tokens. Revoke one first." }}'
+        };
+        try {
+            const res = await fetch('/settings/tokens/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: document.getElementById('token_name').value,
+                    scopes: Array.from(document.querySelectorAll('#createTokenForm input[name=scope]:checked'), el => el.value),
+                    expires_days: Number(document.getElementById('token_expires').value),
+                    current_password: password.value
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(messages[data.error] || data.error);
+            password.value = '';
+            document.getElementById('newTokenText').textContent = data.token;
+            document.getElementById('newTokenArea').style.display = 'block';
+            document.getElementById('createTokenForm').style.display = 'none';
+        } catch (err) {
+            showAlertModal('{{ T .Language "Error" }}', err.message);
+        }
+    }
+
+    function copyNewToken(btn) {
+        copyText(document.getElementById('newTokenText').textContent, btn);
+    }
+
     function copyGeneratedRecoveryCode(btn) {
-        const code = document.getElementById('generatedRecoveryCodeText').innerText;
-        navigator.clipboard.writeText(code).then(() => {
+        copyText(document.getElementById('generatedRecoveryCodeText').innerText, btn);
+    }
+
+    function copyText(code, btn) {
+        window.flCopyText(code).then(() => {
             const span = btn.querySelector('span');
             if (span) {
                 const orig = span.innerText;
@@ -448,6 +622,8 @@
         const submitBtn = document.getElementById('regPasskeySubmitBtn');
         const cancelBtn = document.getElementById('regPasskeyCancelBtn');
         
+        const passwordInput = document.getElementById('regPasskeyPassword');
+        passwordInput.value = '';
         input.value = '';
         input.placeholder = getDefaultPasskeyName();
         statusEl.className = 'modal-status';
@@ -456,7 +632,7 @@
         cancelBtn.disabled = false;
         
         openModal('registerPasskeyModal');
-        setTimeout(() => input.focus(), 60);
+        setTimeout(() => passwordInput.focus(), 60);
     }
 
     async function handleRegisterPasskeySubmit(e) {
@@ -474,7 +650,19 @@
         statusEl.innerHTML = '<span class="spinner"></span> {{ T .Language "Waiting for device passkey prompt..." }}';
         
         try {
-            const resp = await fetch('/webauthn/register/begin');
+            if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) {
+                throw new Error(window.isSecureContext === false
+                    ? "Passkeys require a secure (HTTPS) connection."
+                    : "This browser does not support passkeys.");
+            }
+            const resp = await fetch('/webauthn/register/begin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ current_password: document.getElementById('regPasskeyPassword').value })
+            });
+            if (resp.status === 403) {
+                throw new Error('{{ T .Language "Incorrect current password" }}');
+            }
             if (!resp.ok) {
                 const errText = await resp.text();
                 throw new Error(errText || "{{ T .Language "Failed to start registration" }}");
@@ -522,7 +710,15 @@
             submitBtn.disabled = false;
             cancelBtn.disabled = false;
             statusEl.className = 'modal-status active error';
-            statusEl.innerText = err.message || '{{ T .Language "Registration failed" }}';
+            let msg = err.message || '{{ T .Language "Registration failed" }}';
+            if (err.name === 'InvalidStateError') {
+                msg = '{{ T .Language "This device already has a passkey registered for this account." }}';
+            } else if (err.name === 'SecurityError') {
+                msg = '{{ T .Language "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser." }}';
+            } else if (err.name === 'NotAllowedError') {
+                msg = '{{ T .Language "Passkey prompt was cancelled or timed out." }}';
+            }
+            statusEl.innerText = msg;
         }
     }
 

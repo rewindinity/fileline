@@ -7,13 +7,14 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
 
 var (
 	mu     sync.RWMutex
-	debug  bool
+	debug  atomic.Bool
 	stdOut io.Writer = os.Stdout
 	errOut io.Writer = os.Stderr
 )
@@ -88,16 +89,12 @@ func ResetOutput() {
 
 // SetDebug enables or disables debug logging mode.
 func SetDebug(enabled bool) {
-	mu.Lock()
-	defer mu.Unlock()
-	debug = enabled
+	debug.Store(enabled)
 }
 
 // IsDebug returns whether debug logging mode is enabled.
 func IsDebug() bool {
-	mu.RLock()
-	defer mu.RUnlock()
-	return debug
+	return debug.Load()
 }
 
 func writeFormatted(isErr bool, tag string, msg string) {

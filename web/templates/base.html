@@ -14,6 +14,31 @@
     <link rel="stylesheet" href="/static/icons.css">
     <link rel="stylesheet" href="/static/css/themes.css">
     <link rel="stylesheet" href="/static/css/style.css">
+    <script>
+    // Clipboard helper: navigator.clipboard is only available in secure contexts (HTTPS/localhost)
+    // and may be denied in WebViews; fall back to a hidden textarea + execCommand('copy').
+    window.flCopyText = function (text) {
+        function legacy() {
+            return new Promise(function (resolve, reject) {
+                var ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;';
+                document.body.appendChild(ta);
+                ta.focus(); ta.select();
+                try { ta.setSelectionRange(0, text.length); } catch (e) {}
+                var ok = false;
+                try { ok = document.execCommand('copy'); } catch (e) {}
+                document.body.removeChild(ta);
+                ok ? resolve() : reject(new Error('Copy failed'));
+            });
+        }
+        if (navigator.clipboard && window.isSecureContext) {
+            return navigator.clipboard.writeText(text).catch(legacy);
+        }
+        return legacy();
+    };
+    </script>
     {{block "head" .}}{{end}}
     
     <!-- Theme & Accent Dynamic Calculation -->
@@ -106,7 +131,7 @@
     <script>
         function copyInitialRecoveryCode(btn) {
             const code = document.getElementById('initialRecoveryCodeText').innerText;
-            navigator.clipboard.writeText(code).then(() => {
+            window.flCopyText(code).then(() => {
                 const span = btn.querySelector('span');
                 if (span) {
                     const orig = span.innerText;

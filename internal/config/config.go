@@ -32,6 +32,26 @@ type Drive struct {
 	S3SkipSSLVerify  bool   `json:"s3_skip_ssl_verify"`
 	S3UseSSL         bool   `json:"s3_use_ssl,omitempty"` // legacy
 	AllowInsecureS3  bool   `json:"allow_insecure_s3_dev,omitempty"`
+	// S3Mode selects how public files are delivered: "proxy" (default, fileline streams
+	// everything) or "redirect_public" (public files redirect to a presigned S3 URL,
+	// private files are still proxied).
+	S3Mode string `json:"s3_mode,omitempty"`
+	// S3PublicEndpoint is an optional browser-reachable host[:port] used for presigned URLs
+	// when the internal S3Endpoint is not reachable from clients.
+	S3PublicEndpoint string `json:"s3_public_endpoint,omitempty"`
+}
+
+const (
+	S3ModeProxy          = "proxy"
+	S3ModeRedirectPublic = "redirect_public"
+)
+
+// NormalizeS3Mode returns a valid S3 delivery mode (defaults to proxy).
+func NormalizeS3Mode(m string) string {
+	if strings.TrimSpace(m) == S3ModeRedirectPublic {
+		return S3ModeRedirectPublic
+	}
+	return S3ModeProxy
 }
 
 // Config holds the fileline configuration
@@ -50,6 +70,12 @@ type Config struct {
 	TrustedProxies    []string `json:"trusted_proxies,omitempty"`
 	JWTKey            string   `json:"jwt_key"`
 	DataKey           string   `json:"data_key,omitempty"`
+	// DataKeyOld is only set while the data key is being changed: it can still decrypt.
+	DataKeyOld string `json:"data_key_old,omitempty"`
+	// A key from FL_DATA_KEY is never written to the file: it is kept elsewhere so that it does not lie
+	// next to the data it protects. A key that is already in the file stays there.
+	envDataKey  string
+	fileDataKey string
 	// Unified Storage Drives & Default
 	DefaultDriveID string  `json:"default_drive_id,omitempty"`
 	Drives         []Drive `json:"drives"`
@@ -65,21 +91,25 @@ type Config struct {
 	S3SkipSSLVerify  bool   `json:"s3_skip_ssl_verify,omitempty"`
 	S3UseSSL         bool   `json:"s3_use_ssl,omitempty"`
 	AllowInsecureS3  bool   `json:"allow_insecure_s3_dev,omitempty"`
-	MaxUploadSizeMB  int     `json:"max_upload_size_mb"`
-	ChunkThresholdMB int     `json:"chunk_threshold_mb"`
-	ChunkSizeMB      int     `json:"chunk_size_mb"`
-	ChunksDir        string  `json:"chunks_dir,omitempty"`
-	Domain           string  `json:"domain"` // e.g. "localhost:8080" or "fileline.example.com"
-	Theme            string  `json:"theme"`
-	Accent           string  `json:"accent"`
-	CustomAccentHex  string  `json:"custom_accent_hex"`
-	CustomLogo       string  `json:"custom_logo"`
-	DefaultLanguage  string  `json:"default_language"`
-	BlockIndexing    bool    `json:"block_indexing"`
-	Debug            bool    `json:"debug"`
-	GzipEnabled      bool    `json:"gzip_enabled"`
-	MinifyResponses  bool    `json:"minify_responses"`
-	EnvOnly          bool    `json:"-"` // Not serialized
+	MaxUploadSizeMB  int    `json:"max_upload_size_mb"`
+	ChunkThresholdMB int    `json:"chunk_threshold_mb"`
+	ChunkSizeMB      int    `json:"chunk_size_mb"`
+	ChunksDir        string `json:"chunks_dir,omitempty"`
+	// EncryptFiles encrypts newly uploaded files before they reach a drive (needs DataKey).
+	EncryptFiles bool `json:"encrypt_files"`
+	// RandomLinks gives files without a chosen link a random one instead of one made from the name.
+	RandomLinks     bool   `json:"random_links"`
+	Domain          string `json:"domain"` // e.g. "localhost:8080" or "fileline.example.com"
+	Theme           string `json:"theme"`
+	Accent          string `json:"accent"`
+	CustomAccentHex string `json:"custom_accent_hex"`
+	CustomLogo      string `json:"custom_logo"`
+	DefaultLanguage string `json:"default_language"`
+	BlockIndexing   bool   `json:"block_indexing"`
+	Debug           bool   `json:"debug"`
+	GzipEnabled     bool   `json:"gzip_enabled"`
+	MinifyResponses bool   `json:"minify_responses"`
+	EnvOnly         bool   `json:"-"` // Not serialized
 }
 
 // DefaultConfig returns a Config with default values
@@ -124,6 +154,7 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 	}
 	cfg := DefaultConfig()
 	cfg.EnvOnly = envOnly
+	cfg.envDataKey = strings.TrimSpace(os.Getenv("FL_DATA_KEY"))
 	if !envOnly && configPath != "" {
 		file, err := os.ReadFile(configPath)
 		if err != nil {
@@ -138,7 +169,9 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 					return nil, fmt.Errorf("failed to generate random data key: %w", genErr)
 				}
 				cfg.JWTKey = jwtKey
-				cfg.DataKey = dataKey
+				if cfg.envDataKey == "" {
+					cfg.DataKey = dataKey
+				}
 				if saveErr := cfg.Save(configPath); saveErr != nil {
 					return nil, fmt.Errorf("failed to save generated config file: %w", saveErr)
 				}
@@ -155,6 +188,10 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 				cfg.DBTLS = cfg.PostgresTLS
 			}
 			cfg.EnvOnly = envOnly
+			cfg.fileDataKey = cfg.DataKey
+			if cfg.envDataKey != "" {
+				cfg.DataKey = cfg.envDataKey
+			}
 			// Ensure secrets are populated in existing config files
 			if err := cfg.EnsureJWTKey(configPath); err != nil {
 				return nil, err
@@ -165,8 +202,8 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 		}
 	}
 	// Override with environment variables
-	if v, ok := os.LookupEnv("FL_DATA_KEY"); ok && strings.TrimSpace(v) != "" {
-		cfg.DataKey = strings.TrimSpace(v)
+	if cfg.envDataKey != "" {
+		cfg.DataKey = cfg.envDataKey
 	}
 	if v, ok := os.LookupEnv("FL_DB_TYPE"); ok {
 		cfg.DBType = v
@@ -278,6 +315,19 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 	if v, ok := os.LookupEnv("FL_CHUNKS_DIR"); ok {
 		cfg.ChunksDir = v
 	}
+	if v, ok := os.LookupEnv("FL_RANDOM_LINKS"); ok {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.RandomLinks = b
+		}
+	}
+	if v, ok := os.LookupEnv("FL_ENCRYPT_FILES"); ok {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			// Never let a typo store files unencrypted without a word.
+			return nil, fmt.Errorf("FL_ENCRYPT_FILES must be true or false, got %q", v)
+		}
+		cfg.EncryptFiles = enabled
+	}
 	if v, ok := os.LookupEnv("FL_DEFAULT_DRIVE_ID"); ok {
 		cfg.DefaultDriveID = strings.TrimSpace(v)
 	}
@@ -378,6 +428,23 @@ func GenerateDataKey() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// DataKeyFromEnv reports whether the data key comes from the environment, where FileLine cannot change it.
+func (c *Config) DataKeyFromEnv() bool {
+	return c.EnvOnly || c.envDataKey != ""
+}
+
+// OldDataKeys returns the previous data keys (data_key_old, FL_DATA_KEY_OLD) that are still needed to
+// decrypt what the current key has not replaced yet.
+func (c *Config) OldDataKeys() []string {
+	var keys []string
+	for _, k := range []string{os.Getenv("FL_DATA_KEY_OLD"), c.DataKeyOld} {
+		if k = strings.TrimSpace(k); k != "" && k != strings.TrimSpace(c.DataKey) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
 // EnsureDataKey verifies that DataKey is present. If not configured and not in EnvOnly mode, a random 256-bit key is generated and persisted to configPath.
 func (c *Config) EnsureDataKey(configPath string) error {
 	if strings.TrimSpace(c.DataKey) != "" {
@@ -402,7 +469,11 @@ func (c *Config) Save(configPath string) error {
 	if c.EnvOnly || configPath == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
+	out := *c
+	if c.envDataKey != "" && c.DataKey == c.envDataKey {
+		out.DataKey = c.fileDataKey
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
@@ -440,6 +511,12 @@ func (c *Config) Save(configPath string) error {
 	if err := os.Rename(tmpName, configPath); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("failed to replace config file: %w", err)
+	}
+	// Make the rename itself survive a power failure: a lost data key would lose encrypted files. Not
+	// every system can sync directories, so this is best effort.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }
@@ -562,6 +639,8 @@ type DriveView struct {
 	S3Protocol       string `json:"s3_protocol"`
 	S3SkipSSLVerify  bool   `json:"s3_skip_ssl_verify"`
 	S3UseSSL         bool   `json:"s3_use_ssl"`
+	S3Mode           string `json:"s3_mode"`
+	S3PublicEndpoint string `json:"s3_public_endpoint"`
 }
 
 // ConfigView is a dedicated template view-model containing only non-secret configuration fields
@@ -574,6 +653,7 @@ type ConfigView struct {
 	SSL               bool        `json:"ssl"`
 	AllowInsecureHTTP bool        `json:"allow_insecure_http_dev"`
 	ReverseProxy      bool        `json:"reverse_proxy"`
+	TrustedProxies    []string    `json:"trusted_proxies,omitempty"`
 	DefaultDriveID    string      `json:"default_drive_id,omitempty"`
 	StorageType       string      `json:"storage_type"`
 	LocalStoragePath  string      `json:"local_storage_path"`
@@ -590,6 +670,8 @@ type ConfigView struct {
 	MaxUploadSizeMB   int         `json:"max_upload_size_mb"`
 	ChunkThresholdMB  int         `json:"chunk_threshold_mb"`
 	ChunkSizeMB       int         `json:"chunk_size_mb"`
+	EncryptFiles      bool        `json:"encrypt_files"`
+	RandomLinks       bool        `json:"random_links"`
 	Domain            string      `json:"domain"`
 	Theme             string      `json:"theme"`
 	Accent            string      `json:"accent"`
@@ -625,6 +707,8 @@ func (c *Config) SanitizedDrives() []DriveView {
 			S3Protocol:       d.S3Protocol,
 			S3SkipSSLVerify:  d.S3SkipSSLVerify,
 			S3UseSSL:         d.S3UseSSL,
+			S3Mode:           NormalizeS3Mode(d.S3Mode),
+			S3PublicEndpoint: d.S3PublicEndpoint,
 		}
 	}
 	return views
@@ -644,6 +728,7 @@ func (c *Config) SanitizedView() ConfigView {
 		SSL:               c.SSL,
 		AllowInsecureHTTP: c.AllowInsecureHTTP,
 		ReverseProxy:      c.ReverseProxy,
+		TrustedProxies:    append([]string(nil), c.TrustedProxies...),
 		DefaultDriveID:    c.DefaultDriveID,
 		StorageType:       c.StorageType,
 		LocalStoragePath:  c.LocalStoragePath,
@@ -660,6 +745,8 @@ func (c *Config) SanitizedView() ConfigView {
 		MaxUploadSizeMB:   c.MaxUploadSizeMB,
 		ChunkThresholdMB:  c.ChunkThresholdMB,
 		ChunkSizeMB:       c.ChunkSizeMB,
+		EncryptFiles:      c.EncryptFiles,
+		RandomLinks:       c.RandomLinks,
 		Domain:            c.Domain,
 		Theme:             c.Theme,
 		Accent:            c.Accent,

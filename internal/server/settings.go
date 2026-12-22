@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,8 +32,8 @@ func (s *Server) settingsHandler(w http.ResponseWriter, r *http.Request) {
 	database := s.db
 	s.mu.RUnlock()
 
-	successMsg := r.URL.Query().Get("success")
-	errorMsg := r.URL.Query().Get("error")
+	successMsg := noticeFrom(r, "success")
+	errorMsg := noticeFrom(r, "error")
 
 	passkeysDisplay := formatPasskeysDisplay(user.WebAuthnData)
 
@@ -63,8 +64,8 @@ func (s *Server) settingsAppearanceHandler(w http.ResponseWriter, r *http.Reques
 	s.mu.RLock()
 	cfg := s.cfg
 	s.mu.RUnlock()
-	successMsg := r.URL.Query().Get("success")
-	errorMsg := r.URL.Query().Get("error")
+	successMsg := noticeFrom(r, "success")
+	errorMsg := noticeFrom(r, "error")
 	s.renderTemplate(w, r, "settings_appearance.html", map[string]interface{}{
 		"Title":          "Appearance Settings",
 		"Username":       username,
@@ -85,8 +86,8 @@ func (s *Server) settingsEmbedHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	cfg := s.cfg
 	s.mu.RUnlock()
-	successMsg := r.URL.Query().Get("success")
-	errorMsg := r.URL.Query().Get("error")
+	successMsg := noticeFrom(r, "success")
+	errorMsg := noticeFrom(r, "error")
 	s.renderTemplate(w, r, "settings_embed.html", map[string]interface{}{
 		"Title":          "Media Preview (Embed)",
 		"Username":       username,
@@ -115,14 +116,16 @@ func (s *Server) settingsStorageHandler(w http.ResponseWriter, r *http.Request) 
 	if string(drivesJSONBytes) == "null" {
 		drivesJSONBytes = []byte("[]")
 	}
-	successMsg := r.URL.Query().Get("success")
-	errorMsg := r.URL.Query().Get("error")
+	successMsg := noticeFrom(r, "success")
+	errorMsg := noticeFrom(r, "error")
 	s.renderTemplate(w, r, "settings_storage.html", map[string]interface{}{
 		"Title":          "Storage Settings",
 		"Username":       username,
 		"User":           user,
 		"Config":         cfg.SanitizedView(),
 		"DrivesJSON":     string(drivesJSONBytes),
+		"HasDataKey":     db.HasStrongDataKey(),
+		"DataKeyFromEnv": cfg.DataKeyFromEnv(),
 		"DefaultDriveID": cfg.DefaultDriveID,
 		"EnvOnly":        cfg.EnvOnly,
 		"SuccessMessage": successMsg,
@@ -175,8 +178,8 @@ func (s *Server) settingsSubusersHandler(w http.ResponseWriter, r *http.Request)
 			FormattedTotalUsed: formatted,
 		})
 	}
-	successMsg := r.URL.Query().Get("success")
-	errorMsg := r.URL.Query().Get("error")
+	successMsg := noticeFrom(r, "success")
+	errorMsg := noticeFrom(r, "error")
 	s.renderTemplate(w, r, "settings_subusers.html", map[string]interface{}{
 		"Title":          "Subusers Settings",
 		"Username":       username,
@@ -227,7 +230,8 @@ func (s *Server) parseSettingsActionBody(w http.ResponseWriter, r *http.Request,
 		r.Body = http.MaxBytesReader(w, r.Body, maxLogoUploadBytes+maxJSONOrFormBodyBytes)
 		ct := r.Header.Get("Content-Type")
 		if strings.HasPrefix(strings.ToLower(ct), "multipart/form-data") {
-			if err := r.ParseMultipartForm(maxLogoUploadBytes); err != nil {
+			err := r.ParseMultipartForm(maxLogoUploadBytes)
+			if err != nil {
 				if isMaxBytesError(err) {
 					http.Redirect(w, r, "/settings/appearance?error=Logo+file+exceeds+maximum+allowed+size+(5+MB)", http.StatusFound)
 					return false
@@ -289,6 +293,8 @@ func (s *Server) settingsActionHandler(w http.ResponseWriter, r *http.Request) {
 		s.settingsActionEmbed(w, r, user)
 	case "password":
 		s.settingsActionPassword(w, r, user)
+	case "network":
+		s.settingsActionNetwork(w, r, user)
 	default:
 		http.Redirect(w, r, "/settings", http.StatusSeeOther)
 	}
@@ -305,6 +311,15 @@ func (s *Server) settingsActionStorage(w http.ResponseWriter, r *http.Request, u
 		http.Redirect(w, r, "/settings/storage?error=Cannot+modify+storage+in+ENV-only+mode", http.StatusFound)
 		return
 	}
+	encryptFiles := s.cfg.EncryptFiles
+	if r.FormValue("encryption_settings_present") == "1" {
+		encryptFiles = r.FormValue("encrypt_files") == "on"
+	}
+	if encryptFiles && !db.HasStrongDataKey() {
+		s.mu.Unlock()
+		http.Redirect(w, r, "/settings/storage?error=Encryption+needs+a+data+key+of+at+least+32+characters", http.StatusFound)
+		return
+	}
 	drivesJSON := r.FormValue("drives_json")
 	defaultDriveID := strings.TrimSpace(r.FormValue("default_drive_id"))
 
@@ -315,6 +330,20 @@ func (s *Server) settingsActionStorage(w http.ResponseWriter, r *http.Request, u
 			for _, old := range s.cfg.Drives {
 				if old.ID != "" && old.S3SecretKey != "" {
 					existingSecrets[old.ID] = old.S3SecretKey
+				}
+			}
+			for i := range newDrives {
+				d := &newDrives[i]
+				if d.Type == "s3" || slices.ContainsFunc(s.cfg.Drives, func(old config.Drive) bool {
+					return old.ID == d.ID && old.Type != "s3" && old.LocalStoragePath == d.LocalStoragePath
+				}) {
+					continue // unchanged paths keep working even if they would not be accepted today
+				}
+				if _, err := s.validateLocalDrivePathLocked(d.LocalStoragePath); err != nil {
+					s.mu.Unlock()
+					logger.Warn("User '%s' tried to use the directory '%s' as a storage drive", user.Username, d.LocalStoragePath)
+					http.Redirect(w, r, "/settings/storage?error=Invalid+storage+path", http.StatusFound)
+					return
 				}
 			}
 			for i := range newDrives {
@@ -342,6 +371,13 @@ func (s *Server) settingsActionStorage(w http.ResponseWriter, r *http.Request, u
 				if localPath == "" {
 					localPath = "./uploads"
 				}
+				if localPath != s.cfg.LocalStoragePath {
+					if _, err := s.validateLocalDrivePathLocked(localPath); err != nil {
+						s.mu.Unlock()
+						http.Redirect(w, r, "/settings/storage?error=Invalid+storage+path", http.StatusFound)
+						return
+					}
+				}
 				s.cfg.LocalStoragePath = localPath
 			case "s3":
 				s.cfg.S3Endpoint = r.FormValue("s3_endpoint")
@@ -366,14 +402,21 @@ func (s *Server) settingsActionStorage(w http.ResponseWriter, r *http.Request, u
 			}
 		}
 	}
-	if maxUpload, err := strconv.Atoi(r.FormValue("max_upload_size_mb")); err == nil {
+	if maxUpload, err := strconv.Atoi(r.FormValue("max_upload_size_mb")); err == nil && maxUpload >= 0 {
 		s.cfg.MaxUploadSizeMB = maxUpload
 	}
-	if threshold, err := strconv.Atoi(r.FormValue("chunk_threshold_mb")); err == nil {
+	if threshold, err := strconv.Atoi(r.FormValue("chunk_threshold_mb")); err == nil && threshold >= 0 {
 		s.cfg.ChunkThresholdMB = threshold
 	}
-	if size, err := strconv.Atoi(r.FormValue("chunk_size_mb")); err == nil {
+	if size, err := strconv.Atoi(r.FormValue("chunk_size_mb")); err == nil && size >= 0 && size <= maxChunkSizeMB {
 		s.cfg.ChunkSizeMB = size
+	}
+	if encryptFiles != s.cfg.EncryptFiles {
+		logger.Info("User '%s' changed encryption of new files to %t", user.Username, encryptFiles)
+		s.cfg.EncryptFiles = encryptFiles
+	}
+	if r.FormValue("link_settings_present") == "1" {
+		s.cfg.RandomLinks = r.FormValue("random_links") == "on"
 	}
 	s.cfg.EnsureDrives()
 	_ = s.saveConfigLocked()
@@ -607,8 +650,11 @@ func (s *Server) settingsActionPassword(w http.ResponseWriter, r *http.Request, 
 	database := s.db
 	s.mu.RUnlock()
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(currentPassword)); err != nil {
-		logger.Action("User '%s' failed password change attempt (incorrect current password)", user.Username)
+	if ok, retry := s.reauthenticate(r, user, currentPassword, ""); !ok {
+		if retry > 0 {
+			s.reauthFailed(w, r, retry)
+			return
+		}
 		http.Redirect(w, r, "/settings/account?error=Incorrect+current+password", http.StatusFound)
 		return
 	}
@@ -649,7 +695,9 @@ func (s *Server) settingsRemoveLogoHandler(w http.ResponseWriter, r *http.Reques
 	s.mu.Unlock()
 	// Optionally delete the file
 	if oldLogo != "" && oldLogo != "/static/logo.svg" {
-		os.Remove(filepath.Join("data", oldLogo))
+		if isLogoFileName(oldLogo) {
+			os.Remove(filepath.Join("data", oldLogo))
+		}
 	}
 	logger.Action("User '%s' removed custom logo, restored default logo", username)
 	http.Redirect(w, r, "/settings/appearance?success=Custom+logo+removed", http.StatusFound)

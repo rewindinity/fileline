@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
+	"sync/atomic"
 )
 
 //go:embed *.json
 var translationsFS embed.FS
 
 var (
-	translations = make(map[string]map[string]interface{})
-	mu           sync.RWMutex
+	// translations is replaced as a whole by Load and never mutated, so readers need no lock.
+	translations atomic.Pointer[map[string]map[string]interface{}]
 )
 
 func init() {
@@ -53,20 +53,24 @@ func Load() error {
 		newTrans[lang] = trans
 	}
 
-	mu.Lock()
-	translations = newTrans
-	mu.Unlock()
+	translations.Store(&newTrans)
+	return nil
+}
+
+func loaded() map[string]map[string]interface{} {
+	if p := translations.Load(); p != nil {
+		return *p
+	}
 	return nil
 }
 
 // Get returns a translation dictionary for the requested language.
 func Get(lang string) map[string]interface{} {
-	mu.RLock()
-	defer mu.RUnlock()
-	if trans, ok := translations[lang]; ok {
+	all := loaded()
+	if trans, ok := all[lang]; ok {
 		return trans
 	}
-	if trans, ok := translations["en"]; ok {
+	if trans, ok := all["en"]; ok {
 		return trans
 	}
 	return make(map[string]interface{})
@@ -83,6 +87,12 @@ func GetString(lang, key string) string {
 	return key
 }
 
+// Has reports whether key is a known UI string.
+func Has(key string) bool {
+	_, ok := Get("en")[key]
+	return ok
+}
+
 // LanguageNames maps language codes to their native names.
 var LanguageNames = map[string]string{
 	"en": "English",
@@ -96,12 +106,17 @@ var LanguageNames = map[string]string{
 	"es": "Español",
 }
 
+// IsAvailable reports whether a language pack is loaded for lang.
+func IsAvailable(lang string) bool {
+	_, ok := loaded()[lang]
+	return ok
+}
+
 // AvailableLanguages returns currently loaded language codes in deterministic sorted order.
 func AvailableLanguages() []string {
-	mu.RLock()
-	defer mu.RUnlock()
-	langs := make([]string, 0, len(translations))
-	for lang := range translations {
+	all := loaded()
+	langs := make([]string, 0, len(all))
+	for lang := range all {
 		langs = append(langs, lang)
 	}
 	sort.Strings(langs)

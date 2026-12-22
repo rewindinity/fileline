@@ -74,9 +74,51 @@
         </div>
       </div>
 
+      <hr style="border-color: var(--border-color); margin: 2rem 0" />
+
+      <!-- Encryption at rest -->
+      <h3 class="text-muted" style="font-size: 1rem; margin-bottom: 1rem">{{ T .Language "Encryption at Rest" }}</h3>
+      <div class="form-group">
+        <input type="hidden" name="encryption_settings_present" value="1" />
+        <label style="display: flex; align-items: center; gap: 0.5rem">
+          <input type="checkbox" id="encrypt_files" name="encrypt_files" style="width: auto" {{if .Config.EncryptFiles}}checked{{end}} {{if and (not .HasDataKey) (not .Config.EncryptFiles)}}disabled{{end}} />
+          {{ T .Language "Encrypt newly uploaded files" }}
+        </label>
+        <small class="text-muted">{{ T .Language "Files are encrypted before they are written to a drive. Existing and imported files stay as they are. Back up the data key: without it, encrypted files cannot be recovered." }}</small>
+        {{if not .HasDataKey}}<br /><small class="text-muted">{{ T .Language "Encryption needs a data key of at least 32 characters" }} (data_key / FL_DATA_KEY)</small>{{end}}
+      </div>
+
+      <!-- Links of new files -->
+      <div class="form-group">
+        <input type="hidden" name="link_settings_present" value="1" />
+        <label style="display: flex; align-items: center; gap: 0.5rem">
+          <input type="checkbox" id="random_links" name="random_links" style="width: auto" {{if .Config.RandomLinks}}checked{{end}} />
+          {{ T .Language "Give new files random links" }}
+        </label>
+        <small class="text-muted">{{ T .Language "Links made from file names can be guessed. Existing links do not change." }}</small>
+      </div>
+
       <!-- Form Submit Action -->
       <button type="submit" class="btn btn-primary" onclick="prepareDrivesJson()">{{ T .Language "Save Storage Config" }}</button>
     </form>
+
+    <hr style="border-color: var(--border-color); margin: 2rem 0" />
+
+    <!-- Data key -->
+    <h3 class="text-muted" style="font-size: 1rem; margin-bottom: 0.5rem">{{ T .Language "Change Data Key" }}</h3>
+    <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 1rem">{{ T .Language "The data key protects 2FA secrets and the keys of encrypted files. After a change everything stays readable." }}</p>
+    {{if .DataKeyFromEnv}}
+    <p class="text-muted" style="font-size: 0.9rem">{{ T .Language "Your data key comes from the environment. To change it, set the new key as FL_DATA_KEY and the old one as FL_DATA_KEY_OLD, then restart." }}</p>
+    {{else}}
+    <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 1rem">{{ T .Language "Back up config.json before and after the change: older database backups still need the old key." }}</p>
+    <form method="POST" action="/settings/data_key" onsubmit="return confirm('{{ T .Language "Change the data key now?" }}')">
+      <div class="form-group" style="max-width: 360px">
+        <label for="data_key_password">{{ T .Language "Current Password" }}</label>
+        <input type="password" id="data_key_password" name="current_password" autocomplete="current-password" required />
+      </div>
+      <button type="submit" class="btn btn-danger">{{ T .Language "Change Data Key" }}</button>
+    </form>
+    {{end}}
   </div>
 
   <script>
@@ -201,6 +243,19 @@
                             <label for="d_s3_skip_ssl_${idx}">{{ T $.Language "Skip SSL certificate verification (e.g. self-signed certificates)" }}</label>
                         </div>
                     </div>
+                    <div class="form-group" style="margin-top: 1.25rem;">
+                        <label>{{ T $.Language "S3 delivery mode" }}</label>
+                        <select onchange="updateDrive(${idx}, 's3_mode', this.value); renderDrives();">
+                            <option value="proxy" ${drive.s3_mode !== 'redirect_public' ? 'selected' : ''}>{{ T $.Language "Proxy all files through Fileline" }}</option>
+                            <option value="redirect_public" ${drive.s3_mode === 'redirect_public' ? 'selected' : ''}>{{ T $.Language "Proxy private files, redirect public files to presigned S3 URLs" }}</option>
+                        </select>
+                    </div>
+                    ${drive.s3_mode === 'redirect_public' ? `
+                    <div class="form-group">
+                        <label>{{ T $.Language "Public S3 endpoint (optional)" }}</label>
+                        <input type="text" value="${escapeHtml(drive.s3_public_endpoint || '')}" onchange="updateDrive(${idx}, 's3_public_endpoint', this.value)" placeholder="s3.example.com">
+                        <small class="text-muted">{{ T $.Language "Browser-reachable S3 host used in presigned URLs; leave empty to use the S3 endpoint above" }}</small>
+                    </div>` : ''}
                     <div style="margin-top: 1.25rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
                         <button type="button" class="btn btn-secondary btn-sm" id="btn_test_s3_${idx}" onclick="testS3Drive(${idx})">
                             <i class="bx bx-refresh"></i> {{ T $.Language "Test Connection" }}

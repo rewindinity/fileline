@@ -23,9 +23,69 @@ type File struct {
 	UserID       int
 	UploadedAt   time.Time
 	StatsEnabled bool
+	// EncKey is the wrapped content key (see NewFileKey), empty for files stored as they are.
+	EncKey string
+	// Link settings. ExpiresAt and LastDownloadAt are Unix seconds, 0 for never.
+	ExpiresAt        int64
+	MaxDownloads     int
+	DownloadCount    int
+	LastDownloadAt   int64
+	DeleteOnExpiry   bool
+	LinkPasswordHash string
+
 	TotalReads    int64
 	Reads24h      int64
 	OwnerUsername string
+}
+
+// DisplayName is the name people see: the custom one if there is one.
+func (f *File) DisplayName() string {
+	if f.CustomName != "" {
+		return f.CustomName
+	}
+	return f.OriginalName
+}
+
+// HasLinkPassword reports whether visitors need a password.
+func (f *File) HasLinkPassword() bool { return f.LinkPasswordHash != "" }
+
+// Gated reports whether visitors have to pass a page (password, download limit) before the content.
+func (f *File) Gated() bool { return f.HasLinkPassword() || f.MaxDownloads > 0 }
+
+// LinkExpired reports whether the expiry date has passed.
+func (f *File) LinkExpired(now time.Time) bool { return f.ExpiresAt > 0 && f.ExpiresAt <= now.Unix() }
+
+// DownloadsExhausted reports whether the download limit is reached.
+func (f *File) DownloadsExhausted() bool {
+	return f.MaxDownloads > 0 && f.DownloadCount >= f.MaxDownloads
+}
+
+// LinkEnded reports whether new visitors are turned away.
+func (f *File) LinkEnded() bool { return f.LinkExpired(time.Now()) || f.DownloadsExhausted() }
+
+// ExpiryTime returns the expiry date for display, nil if there is none.
+func (f *File) ExpiryTime() *time.Time {
+	if f.ExpiresAt == 0 {
+		return nil
+	}
+	t := time.Unix(f.ExpiresAt, 0).UTC()
+	return &t
+}
+
+// DueForDeletion reports whether the file is to be deleted because its link ended. Visitors who took one
+// of the last downloads may still be using it until lastUse has passed. Keep in sync with
+// GetFilesToDelete.
+func (f *File) DueForDeletion(now, lastUse time.Time) bool {
+	return f.DeleteOnExpiry && (f.LinkExpired(now) || (f.DownloadsExhausted() && f.LastDownloadAt <= lastUse.Unix()))
+}
+
+// fileColumns are the columns of a File in the order of scanDest.
+const fileColumns = `id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled,
+	COALESCE(enc_key, ''), expires_at, max_downloads, download_count, last_download_at, delete_on_expiry, link_password_hash`
+
+func (f *File) scanDest() []any {
+	return []any{&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size, &f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled,
+		&f.EncKey, &f.ExpiresAt, &f.MaxDownloads, &f.DownloadCount, &f.LastDownloadAt, &f.DeleteOnExpiry, &f.LinkPasswordHash}
 }
 
 // DeviceStat holds counts and percentage breakdown for a device category
@@ -48,17 +108,28 @@ type FileStats struct {
 
 // InsertFile inserts a new file record into the database
 func InsertFile(ctx context.Context, db *sql.DB, f *File) error {
-	query := `INSERT INTO files (original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, stats_enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
-	_, err := db.ExecContext(ctx, query, f.OriginalName, f.CustomName, f.URLPath, f.Size, f.IsPrivate, f.StorageType, f.StoragePath, f.UserID, f.StatsEnabled)
+	if f.EncKey != "" {
+		secretWrites.RLock()
+		defer secretWrites.RUnlock()
+		// The data key may have been changed during the upload.
+		encKey, err := rewrapFileKey(f.EncKey, f.StoragePath)
+		if err != nil {
+			return err
+		}
+		f.EncKey = encKey
+	}
+	query := `INSERT INTO files (original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, stats_enabled, enc_key,
+		expires_at, max_downloads, delete_on_expiry, link_password_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`
+	_, err := db.ExecContext(ctx, query, f.OriginalName, f.CustomName, f.URLPath, f.Size, f.IsPrivate, f.StorageType, f.StoragePath, f.UserID, f.StatsEnabled, f.EncKey,
+		f.ExpiresAt, f.MaxDownloads, f.DeleteOnExpiry, f.LinkPasswordHash)
 	return err
 }
 
 // GetFileByURL retrieves a file by its URL path
 func GetFileByURL(ctx context.Context, db *sql.DB, urlPath string) (*File, error) {
 	f := &File{}
-	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled FROM files WHERE url_path = $1`
-	err := db.QueryRowContext(ctx, query, urlPath).Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size,
-		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled)
+	query := `SELECT ` + fileColumns + ` FROM files WHERE url_path = $1`
+	err := queryRowCached(ctx, db, query, urlPath).Scan(f.scanDest()...)
 	if err != nil {
 		return nil, err
 	}
@@ -214,19 +285,19 @@ func GetFilesPage(ctx context.Context, database *sql.DB, opts FilePageOpts) (*Fi
 		whereSQL = "WHERE " + strings.Join(whereClauses, " AND ")
 	}
 
-	query := fmt.Sprintf(`SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled
-						FROM files %s ORDER BY uploaded_at DESC, id DESC LIMIT %d`, whereSQL, limit+1)
+	query := fmt.Sprintf(`SELECT %s FROM files %s ORDER BY uploaded_at DESC, id DESC LIMIT %d`, fileColumns, whereSQL, limit+1)
 
-	rows, err := database.QueryContext(ctx, query, args...)
+	// Values are always bound as arguments and limit is clamped, so the set of query texts is small.
+	rows, err := queryCached(ctx, database, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var files []*File
+	files := make([]*File, 0, limit+1)
 	for rows.Next() {
 		f := &File{}
-		if err := rows.Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size, &f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled); err != nil {
+		if err := rows.Scan(f.scanDest()...); err != nil {
 			return nil, err
 		}
 		files = append(files, f)
@@ -297,49 +368,53 @@ func GetAllStoragePaths(ctx context.Context, database *sql.DB) (map[string]bool,
 // GetFileByID retrieves a file by its ID
 func GetFileByID(ctx context.Context, db *sql.DB, id int) (*File, error) {
 	f := &File{}
-	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled FROM files WHERE id = $1`
-	err := db.QueryRowContext(ctx, query, id).Scan(
-		&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size,
-		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled)
+	query := `SELECT ` + fileColumns + ` FROM files WHERE id = $1`
+	err := queryRowCached(ctx, db, query, id).Scan(f.scanDest()...)
 	if err != nil {
 		return nil, err
 	}
 	return f, nil
 }
 
-// UpdateFile updates file details including stats_enabled
-func UpdateFile(ctx context.Context, db *sql.DB, id int, customName, urlPath string, isPrivate bool, statsEnabled bool) error {
-	_, err := db.ExecContext(ctx, "UPDATE files SET custom_name = $1, url_path = $2, is_private = $3, stats_enabled = $4 WHERE id = $5", customName, urlPath, isPrivate, statsEnabled, id)
-	return err
+// UpdateFile saves the settings an owner can change: names, link, privacy, statistics and the link
+// settings. The download count is only touched to reset it, because visitors change it all the time.
+// It returns sql.ErrNoRows if the file no longer exists.
+func UpdateFile(ctx context.Context, db *sql.DB, f *File, resetDownloads bool) error {
+	query := `UPDATE files SET custom_name = $1, url_path = $2, is_private = $3, stats_enabled = $4,
+		expires_at = $5, max_downloads = $6, delete_on_expiry = $7, link_password_hash = $8`
+	if resetDownloads {
+		query += ", download_count = 0"
+	}
+	res, err := db.ExecContext(ctx, query+" WHERE id = $9", f.CustomName, f.URLPath, f.IsPrivate, f.StatsEnabled,
+		f.ExpiresAt, f.MaxDownloads, f.DeleteOnExpiry, f.LinkPasswordHash, f.ID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
-// GetRecentFiles retrieves the N most recent files with aggregated read counts
-func GetRecentFiles(ctx context.Context, db *sql.DB, limit, userID int) ([]*File, error) {
-	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
-	var query string
-	var rows *sql.Rows
-	var err error
-	if userID > 0 {
-		query = `WITH page AS (
-			SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled
-			FROM files WHERE user_id = $1 ORDER BY uploaded_at DESC LIMIT $2
-		)
-		SELECT page.id, page.original_name, page.custom_name, page.url_path, page.size, page.is_private, page.storage_type, page.storage_path, page.user_id, page.uploaded_at, page.stats_enabled,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id) AS total_reads,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id AND r.read_at >= $3) AS reads_24h
-		FROM page ORDER BY page.uploaded_at DESC`
-		rows, err = db.QueryContext(ctx, query, userID, limit, cutoff)
-	} else {
-		query = `WITH page AS (
-			SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled
-			FROM files ORDER BY uploaded_at DESC LIMIT $1
-		)
-		SELECT page.id, page.original_name, page.custom_name, page.url_path, page.size, page.is_private, page.storage_type, page.storage_path, page.user_id, page.uploaded_at, page.stats_enabled,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id) AS total_reads,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id AND r.read_at >= $2) AS reads_24h
-		FROM page ORDER BY page.uploaded_at DESC`
-		rows, err = db.QueryContext(ctx, query, limit, cutoff)
+// UseDownload counts a download of a file with a limit. It returns false if none are left; the check and
+// the count are one statement, so parallel visitors cannot exceed the limit.
+func UseDownload(ctx context.Context, db *sql.DB, id int, now time.Time) (bool, error) {
+	res, err := db.ExecContext(ctx, `UPDATE files SET download_count = download_count + 1, last_download_at = $1
+		WHERE id = $2 AND max_downloads > 0 AND download_count < max_downloads`, now.Unix(), id)
+	if err != nil {
+		return false, err
 	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// GetFilesToDelete returns files whose link has ended and that are to be deleted then, ordered by ID and
+// starting after afterID. See File.DueForDeletion.
+func GetFilesToDelete(ctx context.Context, db *sql.DB, now, lastUse time.Time, afterID, limit int) ([]*File, error) {
+	rows, err := db.QueryContext(ctx, `SELECT `+fileColumns+` FROM files
+		WHERE delete_on_expiry AND id > $1
+		AND ((expires_at > 0 AND expires_at <= $2) OR (max_downloads > 0 AND download_count >= max_downloads AND last_download_at <= $3))
+		ORDER BY id LIMIT $4`, afterID, now.Unix(), lastUse.Unix(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +422,7 @@ func GetRecentFiles(ctx context.Context, db *sql.DB, limit, userID int) ([]*File
 	var files []*File
 	for rows.Next() {
 		f := &File{}
-		if err := rows.Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size, &f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled, &f.TotalReads, &f.Reads24h); err != nil {
+		if err := rows.Scan(f.scanDest()...); err != nil {
 			return nil, err
 		}
 		files = append(files, f)
@@ -355,10 +430,20 @@ func GetRecentFiles(ctx context.Context, db *sql.DB, limit, userID int) ([]*File
 	return files, rows.Err()
 }
 
+// GetRecentFiles retrieves the N most recent files, optionally of a single user. Read counts are not
+// filled in: use GetFileStats for those.
+func GetRecentFiles(ctx context.Context, db *sql.DB, limit, userID int) ([]*File, error) {
+	page, err := GetFilesPage(ctx, db, FilePageOpts{UserID: userID, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	return page.Files, nil
+}
+
 // GetUserTotalStorage retrieves the total sum of file sizes for a specific user
 func GetUserTotalStorage(ctx context.Context, database *sql.DB, userID int) (int64, error) {
 	var total sql.NullInt64
-	err := database.QueryRowContext(ctx, "SELECT SUM(size) FROM files WHERE user_id = $1", userID).Scan(&total)
+	err := queryRowCached(ctx, database, "SELECT SUM(size) FROM files WHERE user_id = $1", userID).Scan(&total)
 	if err != nil {
 		return 0, err
 	}
@@ -443,61 +528,54 @@ func ResetFileStats(ctx context.Context, database *sql.DB, fileID int) error {
 	return err
 }
 
-// GetFileStats aggregates and returns all reading statistics for a file
+// GetFileStats aggregates and returns all reading statistics for a file in a single scan of the
+// covering index idx_file_reads_file_at_device.
 func GetFileStats(ctx context.Context, database *sql.DB, fileID int) (*FileStats, error) {
 	stats := &FileStats{}
 
-	var totalReads int64
-	var lastReadRaw interface{}
-	err := database.QueryRowContext(ctx, "SELECT COUNT(*), MAX(read_at) FROM file_reads WHERE file_id = $1", fileID).Scan(&totalReads, &lastReadRaw)
-	if err != nil {
-		return nil, err
-	}
-	stats.TotalReads = totalReads
-	stats.LastReadAt = parseDBTime(lastReadRaw)
-	if totalReads == 0 {
-		return stats, nil
-	}
-
 	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
-	var reads24h int64
-	err = database.QueryRowContext(ctx, "SELECT COUNT(*) FROM file_reads WHERE file_id = $1 AND read_at >= $2", fileID, cutoff).Scan(&reads24h)
-	if err != nil {
-		return nil, err
-	}
-	stats.Reads24h = reads24h
-
-	rows, err := database.QueryContext(ctx, "SELECT device_type, COUNT(*) FROM file_reads WHERE file_id = $1 GROUP BY device_type", fileID)
+	rows, err := queryCached(ctx, database, `SELECT device_type, COUNT(*), SUM(CASE WHEN read_at >= $1 THEN 1 ELSE 0 END), MAX(read_at)
+		FROM file_reads WHERE file_id = $2 GROUP BY device_type`, cutoff, fileID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var mobileCount, pcCount, tabletCount, botCount, unknownCount int64
+	var totalReads, mobileCount, pcCount, tabletCount, botCount, unknownCount int64
 	for rows.Next() {
 		var devType string
-		var count int64
-		if err := rows.Scan(&devType, &count); err != nil {
+		var count, recent int64
+		var lastReadRaw interface{}
+		if err := rows.Scan(&devType, &count, &recent, &lastReadRaw); err != nil {
 			return nil, err
+		}
+		totalReads += count
+		stats.Reads24h += recent
+		if last := parseDBTime(lastReadRaw); last != nil && (stats.LastReadAt == nil || last.After(*stats.LastReadAt)) {
+			stats.LastReadAt = last
 		}
 		switch strings.ToLower(devType) {
 		case "mobile":
-			mobileCount = count
+			mobileCount += count
 		case "pc":
-			pcCount = count
+			pcCount += count
 		case "tablet":
-			tabletCount = count
+			tabletCount += count
 		case "bot":
-			botCount = count
+			botCount += count
 		default:
 			unknownCount += count
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	stats.TotalReads = totalReads
+	if totalReads == 0 {
+		return stats, nil
+	}
 
 	calcPct := func(c int64) float64 {
-		if totalReads == 0 {
-			return 0.0
-		}
 		return (float64(c) / float64(totalReads)) * 100.0
 	}
 

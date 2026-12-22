@@ -1,0 +1,119 @@
+# What has to be true before anything is merged: the code is vetted and tested with the race
+# detector, has no known vulnerabilities, cross-compiles for every release target, the container
+# image builds, the OpenAPI spec is valid, and the code map is current. release.yml runs this
+# before every release.
+#
+# Runners: every job runs on our self-hosted Linux x86_64 runners (labels self-hosted + Linux + X64).
+# They need docker, make, curl and a C compiler (race tests, codemap); Go and Node.js are installed by
+# the workflow. Two exceptions run on GitHub's runners: pull requests from forks, because outside code
+# never runs on our machines, and releases, which choose the runner themselves (release.yml).
+# Back to GitHub-hosted runners: delete each line marked `# SELF-HOSTED` and uncomment the
+# `# GITHUB:` line right above it.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      runner:
+        description: Labels for runs-on, as JSON
+        type: string
+        required: true
+      ref:
+        description: Commit to check
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A new push replaces the checks of the previous one, but releases never cancel each other.
+  cancel-in-progress: ${{ !inputs.runner }}
+
+jobs:
+  verify:
+    name: Vet, staticcheck, race tests, govulncheck
+    # GITHUB: runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner || (github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || '["self-hosted", "Linux", "X64"]')) }} # SELF-HOSTED
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          # Our runners keep Go's caches on disk; restoring one over them only costs time.
+          cache: ${{ runner.environment == 'github-hosted' }}
+      # A test checks the pages' JavaScript with Node.js.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+      - run: make lint
+      - run: make test
+      - run: make vuln
+
+  cross-build:
+    name: Build every release target
+    # GITHUB: runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner || (github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || '["self-hosted", "Linux", "X64"]')) }} # SELF-HOSTED
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          # Our runners keep Go's caches on disk; restoring one over them only costs time.
+          cache: ${{ runner.environment == 'github-hosted' }}
+      - run: make dist VERSION=ci
+      - run: ./dist/fileline-linux-x86_64 -version
+
+  docker:
+    name: Docker image builds
+    # GITHUB: runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner || (github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || '["self-hosted", "Linux", "X64"]')) }} # SELF-HOSTED
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  openapi:
+    name: OpenAPI spec is valid
+    # GITHUB: runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner || (github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || '["self-hosted", "Linux", "X64"]')) }} # SELF-HOSTED
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+      - run: make openapi
+
+  codemap:
+    name: Code map is current
+    # GITHUB: runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner || (github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || '["self-hosted", "Linux", "X64"]')) }} # SELF-HOSTED
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: tools/codemap/go.mod
+          cache-dependency-path: tools/codemap/go.sum
+          # Our runners keep Go's caches on disk; restoring one over them only costs time.
+          cache: ${{ runner.environment == 'github-hosted' }}
+      - run: make map-check

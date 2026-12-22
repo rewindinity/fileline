@@ -1,9 +1,13 @@
 package server
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
@@ -294,7 +298,7 @@ func (s *Server) oembedHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	f, err := db.GetFileByURL(r.Context(), database, urlPath)
-	if err != nil || f.IsPrivate {
+	if err != nil || f.IsPrivate || f.Gated() || f.LinkExpired(time.Now()) {
 		http.NotFound(w, r)
 		return
 	}
@@ -333,11 +337,21 @@ func (s *Server) oembedHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+// fileCacheControl keeps restricted files out of every cache: a proxy or CDN would otherwise hand them
+// out without asking for the password or counting the download.
 func fileCacheControl(f *db.File) string {
-	if f != nil && f.IsPrivate {
+	if f != nil && (f.IsPrivate || f.Gated()) {
 		return "private, no-store"
 	}
-	return "public, max-age=3600"
+	return fmt.Sprintf("public, max-age=%d", int(publicLifetime(f, time.Hour).Seconds()))
+}
+
+// publicLifetime limits how long a copy or a presigned URL of a file may live to its expiry date.
+func publicLifetime(f *db.File, limit time.Duration) time.Duration {
+	if f == nil || f.ExpiresAt == 0 {
+		return limit
+	}
+	return max(time.Second, min(limit, time.Until(time.Unix(f.ExpiresAt, 0))))
 }
 
 func fileETag(f *db.File) string {
@@ -367,9 +381,27 @@ func isNotModified(r *http.Request, etag string, lastModified time.Time) bool {
 	return false
 }
 
+// presignedURLTTL is the lifetime of presigned URLs handed out for public files.
+const presignedURLTTL = time.Hour
+
 func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
-	if user, ok := s.parseSession(r); ok && user != nil {
-		r = r.WithContext(withUser(r.Context(), user))
+	// The session costs a JWT check and a query, and the bytes of a public file do not depend on it:
+	// resolve it only for private files, rendered pages and debug logs.
+	loadSession := func() {
+		if user, ok := s.parseSession(r); ok && user != nil {
+			r = r.WithContext(withUser(r.Context(), user))
+		} else if bearerToken(r) != "" {
+			if user, err := s.tokenUser(r, scopeRead); err == nil {
+				r = r.WithContext(withUser(r.Context(), user))
+			}
+		}
+	}
+	notFound := func() {
+		loadSession()
+		s.render404(w, r)
+	}
+	if logger.IsDebug() {
+		loadSession()
 	}
 
 	if r.Method == http.MethodOptions {
@@ -384,7 +416,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 
 	urlPath := strings.TrimPrefix(r.URL.Path, "/f/")
 	if urlPath == "" {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 
@@ -395,23 +427,30 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 
 	f, err := db.GetFileByURL(r.Context(), database, urlPath)
 	if err != nil {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 
 	if f.IsPrivate {
-		user, _ := userFrom(r.Context())
-		if user == nil || (user.ID != f.UserID && user.Role != "admin") {
-			s.render404(w, r)
+		loadSession()
+		if user, _ := userFrom(r.Context()); !canManageFile(user, f) {
+			notFound()
+			return
+		}
+	} else if f.Gated() || f.ExpiresAt > 0 {
+		loadSession()
+		if user, _ := userFrom(r.Context()); !canManageFile(user, f) && !s.passGate(w, r, f, notFound) {
 			return
 		}
 	}
 
-	isRaw := r.URL.Query().Get("raw") == "1" || r.URL.Query().Get("download") == "1"
-	isDownload := r.URL.Query().Get("download") == "1"
+	query := r.URL.Query()
+	isDownload := query.Get("download") == "1"
+	isRaw := isDownload || query.Get("raw") == "1"
 
+	// The owner's embed settings only matter for the preview page and for counting reads.
 	var owner *db.User
-	if database != nil {
+	if !isRaw || (f.StatsEnabled && r.Method == http.MethodGet) {
 		owner, _ = db.GetUserByID(r.Context(), database, f.UserID)
 	}
 	embedEnabled := false
@@ -446,6 +485,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	mediaType, mimeType := detectMediaInfo(nameForExt)
 
 	if embedEnabled && !isRaw {
+		loadSession()
 		baseURL := requestBaseURL(r, cfg)
 		escapedPath := url.PathEscape(f.URLPath)
 		pageURL := fmt.Sprintf("%s/f/%s", baseURL, escapedPath)
@@ -458,7 +498,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 
 		w.Header().Del("X-Frame-Options")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors *; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: *; media-src 'self' data: blob: *; connect-src 'self' *; font-src 'self' data:")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: *; media-src 'self' data: blob: *; font-src 'self' data:")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		s.renderTemplate(w, r, "embed_file.html", map[string]interface{}{
 			"Config":           cfg,
@@ -487,11 +527,9 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.RLock()
 	st := s.getProvider(f.StorageType)
-	s.mu.RUnlock()
 	if st == nil {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 
@@ -500,11 +538,9 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	if f.CustomName != "" {
 		downloadName = f.CustomName
 	}
-	logger.Debug("Serving file: '/f/%s' (id=%d, original_name='%s', size=%s)", urlPath, f.ID, downloadName, logger.FormatBytes(f.Size))
-
-	h := w.Header()
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Accept-Ranges", "bytes")
+	if logger.IsDebug() {
+		logger.Debug("Serving file: '/f/%s' (id=%d, original_name='%s', size=%s)", urlPath, f.ID, downloadName, logger.FormatBytes(f.Size))
+	}
 
 	disposition := "attachment"
 	servedMime := "application/octet-stream"
@@ -512,6 +548,26 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 		disposition = "inline"
 		servedMime = mimeType
 	}
+
+	// Public files on drives in "redirect_public" mode: hand the client a short-lived
+	// presigned S3 URL instead of proxying the bytes. Private files are always proxied. A
+	// presigned URL would hand out the encrypted bytes, so encrypted files are proxied as well.
+	if !f.IsPrivate && !f.Gated() && f.EncKey == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if pp, ok := st.(storage.PresignProvider); ok && pp.RedirectPublicEnabled() {
+			signed, perr := pp.PresignGet(r.Context(), f.StoragePath, publicLifetime(f, presignedURLTTL), servedMime, formatContentDisposition(disposition, downloadName))
+			if perr == nil {
+				w.Header().Set("Cache-Control", "private, max-age=60")
+				w.Header().Set("Referrer-Policy", "no-referrer")
+				http.Redirect(w, r, signed, http.StatusFound)
+				return
+			}
+			logger.Debug("Presign failed for '/f/%s', falling back to proxy: %v", urlPath, perr)
+		}
+	}
+
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Accept-Ranges", "bytes")
 	h.Set("Content-Type", servedMime)
 	h.Set("Content-Disposition", formatContentDisposition(disposition, downloadName))
 
@@ -531,14 +587,33 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Cache-Control", fileCacheControl(f))
 
-	dw := newDeadlineExtendingResponseWriter(w, transferBudget(f.Size))
+	dw := newDeadlineExtendingResponseWriter(w, r, transferBudget(f.Size))
+
+	if f.EncKey != "" {
+		content, err := openEncryptedFile(r.Context(), st, f)
+		if err != nil {
+			logger.Error("Failed to open encrypted file id=%d: %v", f.ID, err)
+			for _, name := range []string{"ETag", "Content-Disposition", "Cache-Control"} {
+				h.Del(name)
+			}
+			if errors.Is(err, fs.ErrNotExist) {
+				notFound()
+				return
+			}
+			http.Error(w, "The file cannot be read", http.StatusInternalServerError)
+			return
+		}
+		defer content.Close()
+		http.ServeContent(dw, r, downloadName, f.UploadedAt.UTC(), content)
+		return
+	}
 
 	// Fast path for seekable storage (e.g. LocalProvider): http.ServeContent handles
 	// Range, If-Range, If-Modified-Since, If-None-Match, HEAD, and sendfile(2) zero-copy.
 	if sp, ok := st.(storage.SeekableProvider); ok {
 		rsc, err := sp.Open(r.Context(), f.StoragePath)
 		if err != nil {
-			s.render404(w, r)
+			notFound()
 			return
 		}
 		defer rsc.Close()
@@ -563,7 +638,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead {
 			ro, err := rp.Head(r.Context(), f.StoragePath)
 			if err != nil {
-				s.render404(w, r)
+				notFound()
 				return
 			}
 			size := ro.ContentLength
@@ -579,7 +654,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 		rangeHeader := strings.TrimSpace(r.Header.Get("Range"))
 		ro, err := rp.GetRange(r.Context(), f.StoragePath, rangeHeader)
 		if err != nil {
-			s.render404(w, r)
+			notFound()
 			return
 		}
 		defer ro.Body.Close()
@@ -612,7 +687,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	reader, err := st.Get(r.Context(), f.StoragePath)
 	if err != nil {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 	defer reader.Close()
@@ -807,74 +882,55 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		if f.StatsEnabled {
 			stats, _ = db.GetFileStats(r.Context(), database, f.ID)
 		}
-		customName := strings.TrimSpace(r.FormValue("custom_name"))
-		if len(customName) > maxCustomNameLen {
+		formError := func(msg string, status int) {
 			s.renderTemplate(w, r, "edit_file.html", map[string]interface{}{
 				"Title":    "Edit File",
 				"Username": username,
 				"User":     user,
 				"File":     f,
 				"Stats":    stats,
-				"Error":    "Custom name too long",
-			}, http.StatusBadRequest)
+				"Error":    msg,
+			}, status)
+		}
+		updated := *f
+		updated.CustomName = cleanDisplayText(r.FormValue("custom_name"))
+		link, err := linkOptionsFromForm(r)
+		if err == nil {
+			err = link.apply(r.Context(), &updated, time.Now())
+		}
+		if err != nil {
+			formError(err.Error(), http.StatusBadRequest)
 			return
 		}
-		urlPath := strings.TrimSpace(r.FormValue("url_path"))
-		explicitURLPath := urlPath != ""
+		if r.FormValue("remove_link_password") == "on" {
+			updated.LinkPasswordHash = ""
+		}
+		updated.URLPath = strings.TrimSpace(r.FormValue("url_path"))
+		explicitURLPath := updated.URLPath != ""
 		if !explicitURLPath {
-			urlPath = slugifyURLPath(f.OriginalName)
-			if urlPath == "" {
-				urlPath = f.URLPath
-			}
+			updated.URLPath = s.defaultURLPath(f.OriginalName, link.RandomURL)
 		}
-		if err := validateURLPath(urlPath); err != nil {
-			s.renderTemplate(w, r, "edit_file.html", map[string]interface{}{
-				"Title":    "Edit File",
-				"Username": username,
-				"User":     user,
-				"File":     f,
-				"Stats":    stats,
-				"Error":    err.Error(),
-			}, http.StatusBadRequest)
+		if err := validateFileNames(f, &updated); err != nil {
+			formError(err.Error(), http.StatusBadRequest)
 			return
 		}
-		isPrivate := r.FormValue("is_private") == "on"
-		statsEnabled := r.FormValue("stats_enabled") == "on"
+		updated.IsPrivate = r.FormValue("is_private") == "on"
+		updated.StatsEnabled = r.FormValue("stats_enabled") == "on"
 		resetStats := r.FormValue("reset_stats") == "1" || r.FormValue("action") == "reset_stats"
+		resetDownloads := r.FormValue("reset_downloads") == "on"
 
-		// Reset stats if stats setting changed (activated or deactivated) or manual reset requested
-		if statsEnabled != f.StatsEnabled || resetStats {
-			if err := db.ResetFileStats(r.Context(), database, id); err != nil {
-				logger.Error("Failed to reset stats for file id=%d: %v", id, err)
-			} else {
-				logger.Action("User '%s' reset statistics for file id=%d (stats_enabled: %t -> %t)", username, id, f.StatsEnabled, statsEnabled)
-			}
-		}
-
-		if err := db.UpdateFile(r.Context(), database, id, customName, urlPath, isPrivate, statsEnabled); err != nil {
-			if isUniqueConstraintError(err) {
-				if !explicitURLPath {
-					urlPath = appendRandomURLPathSuffix(urlPath)
-					if retryErr := db.UpdateFile(r.Context(), database, id, customName, urlPath, isPrivate, statsEnabled); retryErr == nil {
-						logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t)", username, id, customName, urlPath, isPrivate, statsEnabled)
-						http.Redirect(w, r, "/files", http.StatusFound)
-						return
-					}
-				}
-				s.renderTemplate(w, r, "edit_file.html", map[string]interface{}{
-					"Title":    "Edit File",
-					"Username": username,
-					"User":     user,
-					"File":     f,
-					"Stats":    stats,
-					"Error":    "URL path already in use",
-				}, http.StatusConflict)
-				return
-			}
+		err = s.saveFile(r.Context(), database, username, f, &updated, fileChange{resetStats, resetDownloads, explicitURLPath})
+		switch {
+		case errors.Is(err, errURLPathTaken):
+			formError(err.Error(), http.StatusConflict)
+			return
+		case errors.Is(err, sql.ErrNoRows):
+			http.Error(w, "File not found", http.StatusNotFound)
+			return
+		case err != nil:
 			s.internalError(w, r, "Failed to update file in database", err)
 			return
 		}
-		logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t)", username, id, customName, urlPath, isPrivate, statsEnabled)
 
 		if resetStats {
 			http.Redirect(w, r, fmt.Sprintf("/edit?id=%d", id), http.StatusFound)
@@ -882,6 +938,70 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, "/files", http.StatusFound)
 	}
+}
+
+var errURLPathTaken = errors.New("URL path already in use")
+
+// fileChange says what else happens when a file's settings are saved.
+type fileChange struct {
+	resetStats, resetDownloads bool
+	explicitURLPath            bool // chosen by the user, so a conflict is an error
+}
+
+// validateFileNames checks the names in updated. A link that stays the same is not checked: it may be
+// older than today's rules.
+func validateFileNames(f, updated *db.File) error {
+	if len(updated.CustomName) > maxCustomNameLen {
+		return errors.New("Custom name too long")
+	}
+	if updated.URLPath == f.URLPath {
+		return nil
+	}
+	return validateURLPath(updated.URLPath)
+}
+
+// saveFile stores the changed settings of f.
+func (s *Server) saveFile(ctx context.Context, database *sql.DB, username string, f, updated *db.File, c fileChange) error {
+	unlock := s.userLock(f.UserID)
+	err := db.UpdateFile(ctx, database, updated, c.resetDownloads)
+	if isUniqueConstraintError(err) && !c.explicitURLPath {
+		updated.URLPath = appendRandomURLPathSuffix(updated.URLPath)
+		err = db.UpdateFile(ctx, database, updated, c.resetDownloads)
+	}
+	unlock()
+	if isUniqueConstraintError(err) {
+		return errURLPathTaken
+	}
+	if err != nil {
+		return err
+	}
+	logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t, password=%t, max_downloads=%d, expires_at=%d)",
+		username, f.ID, updated.CustomName, updated.URLPath, updated.IsPrivate, updated.StatsEnabled, updated.HasLinkPassword(), updated.MaxDownloads, updated.ExpiresAt)
+
+	// Turning statistics on or off starts them from zero.
+	if updated.StatsEnabled != f.StatsEnabled || c.resetStats {
+		if err := db.ResetFileStats(ctx, database, f.ID); err != nil {
+			logger.Error("Failed to reset stats for file id=%d: %v", f.ID, err)
+		} else {
+			logger.Action("User '%s' reset statistics for file id=%d (stats_enabled: %t -> %t)", username, f.ID, f.StatsEnabled, updated.StatsEnabled)
+		}
+	}
+	return nil
+}
+
+// removeFile deletes the stored object of f and then its record. If the object cannot be deleted the
+// record stays: dropping it would tell the owner the data is gone while it still exists.
+func (s *Server) removeFile(ctx context.Context, database *sql.DB, f *db.File, username string) error {
+	if st := s.getProvider(f.StorageType); st == nil {
+		logger.Warn("Drive '%s' of deleted file id=%d no longer exists; object %s was left there", f.StorageType, f.ID, f.StoragePath)
+	} else if err := st.Delete(ctx, f.StoragePath); err != nil {
+		return fmt.Errorf("storage: %w", err)
+	}
+	if err := db.DeleteFile(ctx, database, f.ID); err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	logger.Action("User '%s' deleted file id=%d ('%s')", username, f.ID, f.OriginalName)
+	return nil
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
@@ -915,22 +1035,14 @@ func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
-	username := user.Username
 	if user.Role != "admin" && f.UserID != user.ID {
 		s.renderTemplate(w, r, "404.html", map[string]interface{}{"Title": "Not Found", "Config": s.cfg})
 		return
 	}
-	s.mu.RLock()
-	st := s.getProvider(f.StorageType)
-	s.mu.RUnlock()
-	if err := st.Delete(r.Context(), f.StoragePath); err != nil {
-		logger.Error("Failed to delete file from storage: %v", err)
-	}
-	if err := db.DeleteFile(r.Context(), database, id); err != nil {
-		s.internalError(w, r, "Failed to delete file from database", err)
+	if err := s.removeFile(r.Context(), database, f, user.Username); err != nil {
+		s.internalError(w, r, "Failed to delete file", err)
 		return
 	}
-	logger.Action("User '%s' deleted file id=%d ('%s')", username, id, f.OriginalName)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

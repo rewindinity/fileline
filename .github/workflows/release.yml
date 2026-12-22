@@ -1,140 +1,159 @@
-name: Build & Release
+# Runs the CI checks, builds FileLine for every target, pushes the container image to ghcr.io, and
+# publishes the binaries, the installers, SHA256SUMS and build provenance attestations as the tag's
+# GitHub release. Release notes are generated from the merged pull requests. A tag with a hyphen
+# becomes a pre-release and does not move the `latest` image.
+#
+# Two ways to start it:
+#   - Push a tag vX.Y.Z, or create a release with a new tag in the GitHub UI. Uses GitHub's runners.
+#   - Actions > Release > Run workflow: enter the tag, and tick the box to use our self-hosted runners.
+#     A tag that does not exist yet is created on the default branch when everything has passed; do
+#     not push it yourself, that would start a second release.
+#
+# Asset names follow <name>-<os>-<arch>[.exe], the scheme every rewindinity installer expects.
+#
+# Self-hosted runners (labels self-hosted + Linux + X64) need docker, make, curl, gh and a C compiler;
+# the first job checks that. FileLine is pure Go (CGO_ENABLED=0), so one machine builds every target.
+name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Version to release, such as v2.1.0
+        type: string
+        required: true
+      self_hosted:
+        description: Run on our self-hosted runners
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verify (vet, staticcheck, race tests, govulncheck)
-    runs-on: ubuntu-latest
-
+  plan:
+    name: Version and runner
+    runs-on: ${{ inputs.self_hosted && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-latest' }}
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+      runner: ${{ inputs.self_hosted && '["self-hosted", "Linux", "X64"]' || '"ubuntu-latest"' }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: true
-
-      - name: Run go vet
-        run: go vet ./...
-
-      - name: Run staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
-
-      - name: Run tests with race detector
-        run: go test -race -count=1 ./...
-
-      - name: Run govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-
-  build-binaries:
-    name: Build Binary (${{ matrix.asset_name }})
-    runs-on: ubuntu-latest
-    needs: verify
-
-    strategy:
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-            asset_name: linux-amd64
-
-          - goos: linux
-            goarch: arm64
-            asset_name: linux-arm64
-
-          - goos: windows
-            goarch: amd64
-            asset_name: windows-amd64
-
-          - goos: darwin
-            goarch: arm64
-            asset_name: macos-arm64
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: true
-
-      - name: Build binary
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: 0
+      - name: Check the tools of the self-hosted runner
+        if: inputs.self_hosted
         run: |
-          EXT=""
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            EXT=".exe"
+          missing=()
+          for tool in docker make curl gh cc; do
+            command -v "$tool" >/dev/null || missing+=("$tool")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::The self-hosted runner lacks: ${missing[*]}"
+            exit 1
           fi
-          go build \
-            -trimpath \
-            -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
-            -o "fileline-${{ matrix.asset_name }}${EXT}" \
-            ./cmd/server
+          docker info >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Find the commit to release
+        id: plan
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] &&
+            ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::The version must look like v2.1.0 or v2.1.0-rc.1"
+            exit 1
+          fi
+          found=0
+          git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null || found=$?
+          case "$found" in
+            0)
+              git fetch --quiet --force --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+              sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+              ;;
+            2)
+              if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+                echo "::error::$TAG does not exist yet. New versions are released from $DEFAULT_BRANCH."
+                exit 1
+              fi
+              sha=$GITHUB_SHA
+              ;;
+            *) exit "$found" ;;
+          esac
+          echo "tag=$TAG" >>"$GITHUB_OUTPUT"
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "Releasing $TAG from $sha" >>"$GITHUB_STEP_SUMMARY"
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: fileline-${{ matrix.asset_name }}
-          path: fileline-${{ matrix.asset_name }}*
-          retention-days: 1
+  checks:
+    name: CI checks
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+    with:
+      runner: ${{ needs.plan.outputs.runner }}
+      ref: ${{ needs.plan.outputs.sha }}
 
-  build-docker:
-    name: Build & Push Docker Image
-    runs-on: ubuntu-latest
-    needs: verify
-
+  binaries:
+    name: Build binaries
+    needs: [plan, checks]
+    runs-on: ${{ fromJSON(needs.plan.outputs.runner) }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          # Our runners keep Go's caches on disk; restoring one over them only costs time.
+          cache: ${{ runner.environment == 'github-hosted' }}
+      - run: make dist VERSION="$TAG"
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: binaries
+          path: dist/
+          if-no-files-found: error
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+  docker:
+    name: Container image
+    needs: [plan, checks]
+    runs-on: ${{ fromJSON(needs.plan.outputs.runner) }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
+      - id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}},strict=false
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
+            type=semver,pattern={{version}},value=${{ needs.plan.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.plan.outputs.tag }}
+            type=raw,value=latest,enable=${{ !contains(needs.plan.outputs.tag, '-') }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ needs.plan.outputs.tag }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -142,25 +161,43 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    name: Create GitHub Release
-    runs-on: ubuntu-latest
-    needs: [build-binaries, build-docker]
-
+    name: Publish
+    needs: [plan, binaries, docker]
+    runs-on: ${{ fromJSON(needs.plan.outputs.runner) }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          pattern: fileline-*
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: binaries
           path: dist
-          merge-multiple: true
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Add the installers
+        run: |
+          chmod 0755 dist/fileline-*
+          install -m 0755 install.sh update.sh dist/
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
-          tag_name: ${{ github.ref_name }}
-          name: Release ${{ github.ref_name }}
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
-          files: |
-            dist/fileline-*
+          subject-path: dist/fileline-*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          # A release made in the GitHub UI creates the tag and the release together; then only the
+          # files are added to it. A tag that does not exist yet is created on $SHA.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "FileLine $TAG" \
+              --generate-notes --target "$SHA" "${prerelease[@]}"
+          fi

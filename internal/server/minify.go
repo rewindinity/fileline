@@ -228,199 +228,160 @@ func convertInlineJSComment(line string) string {
 	return line
 }
 
+// indexTag returns the index of tag in line ignoring ASCII case, or -1. tag must be lower case and
+// start with '<', which lets the search jump between the few '<' bytes of a line.
+func indexTag(line []byte, tag string) int {
+	for from := 0; ; {
+		i := bytes.IndexByte(line[from:], '<')
+		if i < 0 {
+			return -1
+		}
+		from += i
+		if len(line)-from < len(tag) {
+			return -1
+		}
+		match := true
+		for j := 1; j < len(tag); j++ {
+			c := line[from+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != tag[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return from
+		}
+		from++
+	}
+}
+
 // formatHTMLSingleLine collapses HTML into a single line while preserving all comments (<!-- ... -->),
 // respecting <pre> and <textarea> blocks, and minifying inline <script> and <style> sections.
 func formatHTMLSingleLine(html []byte) []byte {
 	if len(html) == 0 {
 		return nil
 	}
-	content := string(html)
-	var sb strings.Builder
-	sb.Grow(len(html))
-
-	inPre := false
-	inTextarea := false
-	inScript := false
-	inStyle := false
-
-	var blockBuf strings.Builder
-
-	lines := strings.Split(content, "\n")
-	for _, line := range lines {
-		lower := strings.ToLower(line)
-
-		// Inside <pre>...</pre>
-		if inPre {
-			sb.WriteByte('\n')
-			sb.WriteString(line)
-			if strings.Contains(lower, "</pre>") {
-				inPre = false
-			}
-			continue
-		}
-		if strings.Contains(lower, "<pre") && !strings.Contains(lower, "</pre>") {
-			inPre = true
-			if sb.Len() > 0 {
-				sb.WriteByte('\n')
-			}
-			sb.WriteString(line)
-			continue
-		}
-
-		// Inside <textarea>...</textarea>
-		if inTextarea {
-			sb.WriteByte('\n')
-			sb.WriteString(line)
-			if strings.Contains(lower, "</textarea>") {
-				inTextarea = false
-			}
-			continue
-		}
-		if strings.Contains(lower, "<textarea") && !strings.Contains(lower, "</textarea>") {
-			inTextarea = true
-			if sb.Len() > 0 {
-				sb.WriteByte('\n')
-			}
-			sb.WriteString(line)
-			continue
-		}
-
-		// Inside <script>...</script>
-		if inScript {
-			if idx := strings.Index(lower, "</script>"); idx >= 0 {
-				blockBuf.WriteString(line[:idx])
-				minJS := formatJSSingleLine([]byte(blockBuf.String()))
-				sb.Write(minJS)
-				sb.WriteString(line[idx:])
-				inScript = false
-				blockBuf.Reset()
-			} else {
-				blockBuf.WriteString(line)
-				blockBuf.WriteByte('\n')
-			}
-			continue
-		}
-		if idx := strings.Index(lower, "<script"); idx >= 0 {
-			// Check if script tag closes on same line
-			closeIdx := strings.Index(lower[idx:], "</script>")
-			if closeIdx >= 0 {
-				tagEnd := strings.Index(lower[idx:], ">")
-				if tagEnd >= 0 && tagEnd < closeIdx {
-					openTag := line[idx : idx+tagEnd+1]
-					scriptBody := line[idx+tagEnd+1 : idx+closeIdx]
-					closeTag := line[idx+closeIdx : idx+closeIdx+9]
-					minJS := formatJSSingleLine([]byte(scriptBody))
-
-					trimmedBefore := strings.TrimSpace(line[:idx])
-					if trimmedBefore != "" {
-						appendHTMLPart(&sb, trimmedBefore)
-					}
-					appendHTMLPart(&sb, openTag)
-					sb.Write(minJS)
-					appendHTMLPart(&sb, closeTag)
-					trimmedAfter := strings.TrimSpace(line[idx+closeIdx+9:])
-					if trimmedAfter != "" {
-						appendHTMLPart(&sb, trimmedAfter)
-					}
-					continue
-				}
-			} else {
-				// Script tag spans multiple lines
-				tagEnd := strings.Index(lower[idx:], ">")
-				if tagEnd >= 0 {
-					inScript = true
-					trimmedBefore := strings.TrimSpace(line[:idx])
-					if trimmedBefore != "" {
-						appendHTMLPart(&sb, trimmedBefore)
-					}
-					appendHTMLPart(&sb, line[idx:idx+tagEnd+1])
-					blockBuf.Reset()
-					blockBuf.WriteString(line[idx+tagEnd+1:])
-					blockBuf.WriteByte('\n')
-					continue
-				}
-			}
-		}
-
-		// Inside <style>...</style>
-		if inStyle {
-			if idx := strings.Index(lower, "</style>"); idx >= 0 {
-				blockBuf.WriteString(line[:idx])
-				minCSS := formatCSSSingleLine([]byte(blockBuf.String()))
-				sb.Write(minCSS)
-				sb.WriteString(line[idx:])
-				inStyle = false
-				blockBuf.Reset()
-			} else {
-				blockBuf.WriteString(line)
-				blockBuf.WriteByte('\n')
-			}
-			continue
-		}
-		if idx := strings.Index(lower, "<style"); idx >= 0 {
-			closeIdx := strings.Index(lower[idx:], "</style>")
-			if closeIdx >= 0 {
-				tagEnd := strings.Index(lower[idx:], ">")
-				if tagEnd >= 0 && tagEnd < closeIdx {
-					openTag := line[idx : idx+tagEnd+1]
-					styleBody := line[idx+tagEnd+1 : idx+closeIdx]
-					closeTag := line[idx+closeIdx : idx+closeIdx+8]
-					minCSS := formatCSSSingleLine([]byte(styleBody))
-
-					trimmedBefore := strings.TrimSpace(line[:idx])
-					if trimmedBefore != "" {
-						appendHTMLPart(&sb, trimmedBefore)
-					}
-					appendHTMLPart(&sb, openTag)
-					sb.Write(minCSS)
-					appendHTMLPart(&sb, closeTag)
-					trimmedAfter := strings.TrimSpace(line[idx+closeIdx+8:])
-					if trimmedAfter != "" {
-						appendHTMLPart(&sb, trimmedAfter)
-					}
-					continue
-				}
-			} else {
-				tagEnd := strings.Index(lower[idx:], ">")
-				if tagEnd >= 0 {
-					inStyle = true
-					trimmedBefore := strings.TrimSpace(line[:idx])
-					if trimmedBefore != "" {
-						appendHTMLPart(&sb, trimmedBefore)
-					}
-					appendHTMLPart(&sb, line[idx:idx+tagEnd+1])
-					blockBuf.Reset()
-					blockBuf.WriteString(line[idx+tagEnd+1:])
-					blockBuf.WriteByte('\n')
-					continue
-				}
-			}
-		}
-
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		appendHTMLPart(&sb, trimmed)
-	}
-
-	return []byte(sb.String())
+	return appendHTMLSingleLine(make([]byte, 0, len(html)), html)
 }
 
-func appendHTMLPart(sb *strings.Builder, part string) {
-	if sb.Len() > 0 {
-		last := sb.String()[sb.Len()-1]
-		first := part[0]
-		// If last was '>' and next is '<', no whitespace needed between tags
-		if last == '>' && first == '<' {
-			sb.WriteString(part)
-			return
+// inlineBlocks are the elements whose content has its own formatter.
+var inlineBlocks = [...]struct {
+	open, close string
+	format      func([]byte) []byte
+}{
+	{"<script", "</script>", formatJSSingleLine},
+	{"<style", "</style>", formatCSSSingleLine},
+}
+
+// appendHTMLSingleLine appends the single-line form of html to dst, which must be empty. It runs on
+// every rendered page, so it works on the input in place instead of splitting it into strings.
+func appendHTMLSingleLine(dst, html []byte) []byte {
+	// verbatimEnd is the closing tag of the <pre>/<textarea> block being copied unchanged, if any.
+	verbatimEnd := ""
+
+nextLine:
+	for pos, more := 0, true; more; {
+		lineStart := pos
+		line := html[pos:]
+		if nl := bytes.IndexByte(line, '\n'); nl >= 0 {
+			line = line[:nl]
+			pos += nl + 1
+		} else {
+			more = false
 		}
+
+		if verbatimEnd != "" {
+			dst = append(dst, '\n')
+			dst = append(dst, line...)
+			if indexTag(line, verbatimEnd) >= 0 {
+				verbatimEnd = ""
+			}
+			continue
+		}
+		if bytes.IndexByte(line, '<') < 0 {
+			dst = appendHTMLPart(dst, bytes.TrimSpace(line))
+			continue
+		}
+		for _, tag := range [...][2]string{{"<pre", "</pre>"}, {"<textarea", "</textarea>"}} {
+			if indexTag(line, tag[0]) >= 0 && indexTag(line, tag[1]) < 0 {
+				verbatimEnd = tag[1]
+				if len(dst) > 0 {
+					dst = append(dst, '\n')
+				}
+				dst = append(dst, line...)
+				continue nextLine
+			}
+		}
+
+		for _, block := range inlineBlocks {
+			idx := indexTag(line, block.open)
+			if idx < 0 {
+				continue
+			}
+			tagEnd := bytes.IndexByte(line[idx:], '>')
+			if tagEnd < 0 {
+				continue
+			}
+			bodyStart := idx + tagEnd + 1
+
+			if closeIdx := indexTag(line[idx:], block.close); closeIdx >= 0 {
+				// The element opens and closes on this line
+				if tagEnd >= closeIdx {
+					continue
+				}
+				closeStart := idx + closeIdx
+				closeEnd := closeStart + len(block.close)
+				dst = appendHTMLPart(dst, bytes.TrimSpace(line[:idx]))
+				dst = appendHTMLPart(dst, line[idx:bodyStart])
+				dst = append(dst, block.format(line[bodyStart:closeStart])...)
+				dst = appendHTMLPart(dst, line[closeStart:closeEnd])
+				dst = appendHTMLPart(dst, bytes.TrimSpace(line[closeEnd:]))
+				continue nextLine
+			}
+
+			// The element spans multiple lines: format everything up to its closing tag at once
+			dst = appendHTMLPart(dst, bytes.TrimSpace(line[:idx]))
+			dst = appendHTMLPart(dst, line[idx:bodyStart])
+			blockStart := lineStart + bodyStart
+			closeIdx := -1
+			if more {
+				closeIdx = indexTag(html[pos:], block.close)
+			}
+			if closeIdx < 0 {
+				return dst // unterminated element: nothing after it is markup
+			}
+			closeIdx += pos
+			dst = append(dst, block.format(html[blockStart:closeIdx])...)
+			rest := html[closeIdx:]
+			if nl := bytes.IndexByte(rest, '\n'); nl >= 0 {
+				rest = rest[:nl]
+				pos = closeIdx + nl + 1
+			} else {
+				more = false
+			}
+			dst = append(dst, rest...)
+			continue nextLine
+		}
+
+		dst = appendHTMLPart(dst, bytes.TrimSpace(line))
+	}
+	return dst
+}
+
+func appendHTMLPart(dst, part []byte) []byte {
+	if len(part) == 0 {
+		return dst
+	}
+	if len(dst) > 0 {
+		last, first := dst[len(dst)-1], part[0]
 		if last != '>' && last != ' ' && first != '<' && first != '>' {
-			sb.WriteByte(' ')
+			dst = append(dst, ' ')
 		}
 	}
-	sb.WriteString(part)
+	return append(dst, part...)
 }
 
 // formatXMLSingleLine collapses XML/SVG whitespace into a single line while preserving all comments.

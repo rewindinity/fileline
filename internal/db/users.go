@@ -124,7 +124,7 @@ func GetUserByUsername(ctx context.Context, db *sql.DB, username string) (*User,
 	u := &User{Username: username, EmbedConfig: DefaultEmbedConfig()}
 	var totp, webauthn, theme, accent, language, recoveryCodeHash, embedConfig sql.NullString
 	var quota, lastStep, sessionVer sql.NullInt64
-	err := db.QueryRowContext(ctx, "SELECT id, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, language, recovery_code_hash, embed_config, last_totp_step, COALESCE(session_version, 0) FROM users WHERE username = $1", username).
+	err := queryRowCached(ctx, db, "SELECT id, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, language, recovery_code_hash, embed_config, last_totp_step, COALESCE(session_version, 0) FROM users WHERE username = $1", username).
 		Scan(&u.ID, &u.PasswordHash, &u.Role, &totp, &webauthn, &quota, &theme, &accent, &language, &recoveryCodeHash, &embedConfig, &lastStep, &sessionVer)
 	if err != nil {
 		return nil, err
@@ -168,8 +168,10 @@ func GetUserByUsername(ctx context.Context, db *sql.DB, username string) (*User,
 }
 
 // UpdateUserAuthData updates a user's TOTP (encrypted at rest with AES-256-GCM) and WebAuthn data,
-// resets last_totp_step, and increments session_version when the TOTP secret changes.
+// and resets last_totp_step and increments session_version when the TOTP secret changes.
 func UpdateUserAuthData(ctx context.Context, db *sql.DB, username, totpSecret, webAuthnData string) error {
+	secretWrites.RLock()
+	defer secretWrites.RUnlock()
 	var currentStored sql.NullString
 	var currentPlain string
 	if err := db.QueryRowContext(ctx, "SELECT totp_secret FROM users WHERE username = $1", username).Scan(&currentStored); err == nil && currentStored.Valid && currentStored.String != "" {
@@ -195,8 +197,15 @@ func UpdateUserAuthData(ctx context.Context, db *sql.DB, username, totpSecret, w
 		return err
 	}
 	_, err := db.ExecContext(ctx,
-		"UPDATE users SET totp_secret = $1, webauthn_data = $2, last_totp_step = 0 WHERE username = $3",
+		"UPDATE users SET totp_secret = $1, webauthn_data = $2 WHERE username = $3",
 		storedSecret, webAuthnData, username)
+	return err
+}
+
+// UpdateWebAuthnData stores a user's passkeys. It leaves the TOTP columns alone, so it can neither
+// restore a secret that was changed meanwhile nor make a used code valid again.
+func UpdateWebAuthnData(ctx context.Context, db *sql.DB, username, webAuthnData string) error {
+	_, err := db.ExecContext(ctx, "UPDATE users SET webauthn_data = $1 WHERE username = $2", webAuthnData, username)
 	return err
 }
 
@@ -253,7 +262,7 @@ func GetUserByID(ctx context.Context, db *sql.DB, id int) (*User, error) {
 	u := &User{ID: id, EmbedConfig: DefaultEmbedConfig()}
 	var totp, webauthn, theme, accent, recoveryCodeHash, embedConfig sql.NullString
 	var quota, sessionVer sql.NullInt64
-	err := db.QueryRowContext(ctx, "SELECT username, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, recovery_code_hash, embed_config, COALESCE(session_version, 0) FROM users WHERE id = $1", id).
+	err := queryRowCached(ctx, db, "SELECT username, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, recovery_code_hash, embed_config, COALESCE(session_version, 0) FROM users WHERE id = $1", id).
 		Scan(&u.Username, &u.PasswordHash, &u.Role, &totp, &webauthn, &quota, &theme, &accent, &recoveryCodeHash, &embedConfig, &sessionVer)
 	if err != nil {
 		return nil, err
@@ -292,7 +301,7 @@ func GetUserByID(ctx context.Context, db *sql.DB, id int) (*User, error) {
 
 // GetAllUsers retrieves all users without sensitive password hashes.
 func GetAllUsers(ctx context.Context, database *sql.DB) ([]*User, error) {
-	rows, err := database.QueryContext(ctx, "SELECT id, username, role, storage_quota_mb FROM users ORDER BY id ASC")
+	rows, err := queryCached(ctx, database, "SELECT id, username, role, storage_quota_mb FROM users ORDER BY id ASC")
 	if err != nil {
 		return nil, err
 	}
@@ -347,6 +356,9 @@ func DeleteUser(ctx context.Context, database *sql.DB, username string) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM files WHERE user_id = $1", u.ID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM api_tokens WHERE user_id = $1", u.ID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM users WHERE id = $1 AND role != 'admin'", u.ID); err != nil {

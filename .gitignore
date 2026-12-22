@@ -9,8 +9,10 @@ out/
 .env.local
 .env.*.local
 *.pem
+*.key
 *.crt
 *.pfx
+*.p12
 
 .DS_Store
 Thumbs.db
@@ -30,8 +32,25 @@ data/
 fileline-data/
 fileline-uploads/
 fileline-chunks/
-database.sqlite
+*.sqlite
+*.sqlite-*
 config.json
 fileline
 fileline-old
 tmp.md
+# Local agent tooling, plans and scratch files (never committed).
+# The code map (.codemap/, tools/codemap/) and AGENTS.md / CLAUDE.md ARE committed.
+.claude/*
+!.claude/settings.json
+.agents/
+skills/
+skills-lock.json
+docs/plan/
+plan*.md
+tmp.md
+tmp/
+*.tmp.md
+CHANGELOG.md
+
+# Prebuilt codemap from `make map-tool-download` (tools/codemap/codemap.sh); never committed.
+tools/codemap/bin/

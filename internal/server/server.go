@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -42,12 +43,15 @@ type Server struct {
 	setupToken    string
 	tmpls         map[string]*template.Template
 	staticCache   map[string]*cachedStaticAsset
+	guestPages    guestPageCache
 	webAuthn      *webauthn.WebAuthn
+	cop           *http.CrossOriginProtection
 	// Temporary session stores (bounded with TTL and oldest-first eviction)
 	totpTempStore     ttlStore[string, string]               // username -> string (secret)
 	webAuthnTempStore ttlStore[string, webauthn.SessionData] // sessionID -> webauthn.SessionData
 	login2FAStore     ttlStore[string, any]                  // sessionID -> *twoFASession (or string in legacy tests)
 	login2FAMu        sync.Mutex
+	quotaLocks        [64]sync.Mutex           // serialize quota check and insert per user
 	recoveryCodeStore ttlStore[string, string] // username -> string (newly generated recovery code to display)
 	authLimiter       *authRateLimiter
 	chunkMu           sync.RWMutex
@@ -56,6 +60,7 @@ type Server struct {
 	readsFlushCh      chan chan struct{}
 	droppedReads      atomic.Int64
 	readsWg           sync.WaitGroup
+	dataKeyMu         sync.Mutex // held while the data key is being changed
 	stopOnce          sync.Once
 	stopCh            chan struct{}
 }
@@ -92,7 +97,6 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 		readsFlushCh:      make(chan chan struct{}, 16),
 		stopCh:            make(chan struct{}),
 	}
-	go s.runBackgroundJanitor()
 	s.readsWg.Add(1)
 	go s.runReadBatchWriter()
 	if database != nil {
@@ -126,13 +130,13 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 		},
 	}
 	pages := []string{
-		"setup.html", "login.html", "login_2fa.html", "reset_password.html", "dashboard.html", "404.html", "edit_file.html", "files.html", "settings.html",
+		"setup.html", "login.html", "login_2fa.html", "reset_password.html", "dashboard.html", "404.html", "gate.html", "edit_file.html", "files.html", "settings.html",
 		"settings_appearance.html", "settings_embed.html", "settings_account.html", "settings_storage.html", "settings_subusers.html",
 	}
 	tmplFS := web.Templates()
 	for _, page := range pages {
 		t := template.New("base.html").Funcs(funcs)
-		t, err := t.ParseFS(tmplFS, "base.html", page)
+		t, err := t.ParseFS(tmplFS, "base.html", "link_options.html", page)
 		if err != nil {
 			logger.Error("Failed to parse template %s: %v", page, err)
 		} else {
@@ -152,49 +156,12 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 	}
 	s.storage = st
 	s.initDrives(context.Background())
-	// Initialize WebAuthn
-	schema := "http"
-	if cfg.SSL || cfg.ReverseProxy {
-		schema = "https"
-	}
-	domain := cfg.Domain
-	// If domain does not contain a port and we are not behind a proxy with standard ports, append it
-	if !strings.Contains(domain, ":") && !cfg.ReverseProxy {
-		if (schema == "http" && cfg.Port != 80) || (schema == "https" && cfg.Port != 443) {
-			domain = fmt.Sprintf("%s:%d", domain, cfg.Port)
-		}
-	}
-	origin := fmt.Sprintf("%s://%s", schema, domain)
-	rpID := cfg.Domain
-	if h, _, err := net.SplitHostPort(rpID); err == nil {
-		rpID = h
-	}
-	if rpID == "" {
-		rpID = "localhost"
-	}
-	origins := []string{origin}
-	if rpID == "localhost" || rpID == "127.0.0.1" {
-		portStr := ""
-		if cfg.Port != 80 && cfg.Port != 443 && cfg.Port > 0 {
-			portStr = fmt.Sprintf(":%d", cfg.Port)
-		}
-		origins = append(origins,
-			fmt.Sprintf("%s://localhost%s", schema, portStr),
-			fmt.Sprintf("%s://127.0.0.1%s", schema, portStr),
-		)
-	}
-	wConfig := &webauthn.Config{
-		RPDisplayName: "FileLine",
-		RPID:          rpID, // RPID should not contain the port, just the domain
-		RPOrigins:     origins,
-	}
-	wa, err := webauthn.New(wConfig)
-	if err != nil {
-		logger.Error("Failed to initialize WebAuthn: %v", err)
-	}
-	s.webAuthn = wa
+	// Initialize WebAuthn (passkeys) from the public domain / reverse proxy settings
+	s.cop = http.NewCrossOriginProtection()
+	s.reloadWebAuthnLocked()
 
 	s.initStaticCache()
+	go s.runBackgroundJanitor()
 
 	s.httpServer = &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
@@ -204,6 +171,11 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
+		// The default 1 MiB windows cap a single HTTP/2 upload at ~10 MB/s on a 100 ms link.
+		HTTP2: &http.HTTP2Config{
+			MaxReceiveBufferPerStream:     4 << 20,
+			MaxReceiveBufferPerConnection: 8 << 20,
+		},
 	}
 	return s
 }
@@ -213,7 +185,17 @@ const (
 	minTransferDeadline             = 60 * time.Second
 	maxTransferDeadline             = 6 * time.Hour
 	transferProgressBatchBytes      = 4 << 20 // extend deadline every 4 MiB transferred
+	transferBufferBytes             = 128 << 10
+	minSendfileBytes                = 64 << 10 // below this one buffered write beats the extra syscalls
 )
+
+// transferBufPool holds copy buffers for downloads that cannot use sendfile.
+var transferBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, transferBufferBytes)
+		return &b
+	},
+}
 
 // transferBudget returns a bounded transfer duration for a payload of sizeBytes
 // assuming at least transferMinBandwidthBytesPerSec throughput, clamped between
@@ -242,25 +224,68 @@ type deadlineExtendingResponseWriter struct {
 	rc          *http.ResponseController
 	stepTimeout time.Duration
 	sinceExtend int64
+	plainHTTP1  bool
 }
 
-func newDeadlineExtendingResponseWriter(w http.ResponseWriter, initialBudget time.Duration) *deadlineExtendingResponseWriter {
+func newDeadlineExtendingResponseWriter(w http.ResponseWriter, r *http.Request, initialBudget time.Duration) *deadlineExtendingResponseWriter {
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Now().Add(initialBudget))
 	return &deadlineExtendingResponseWriter{
 		ResponseWriter: w,
 		rc:             rc,
 		stepTimeout:    minTransferDeadline,
+		plainHTTP1:     r != nil && r.TLS == nil && r.ProtoMajor == 1,
 	}
 }
 
-func (dw *deadlineExtendingResponseWriter) Write(p []byte) (int, error) {
-	n, err := dw.ResponseWriter.Write(p)
-	dw.sinceExtend += int64(n)
+func (dw *deadlineExtendingResponseWriter) progress(n int64) {
+	dw.sinceExtend += n
 	if dw.sinceExtend >= transferProgressBatchBytes {
 		dw.sinceExtend = 0
 		_ = dw.rc.SetWriteDeadline(time.Now().Add(dw.stepTimeout))
 	}
+}
+
+// ReadFrom keeps sendfile(2) reachable for http.ServeContent: a plain wrapper would hide the
+// connection's io.ReaderFrom and force every byte through user space. Files are handed to the kernel
+// in transferProgressBatchBytes steps so the write deadline still follows forward progress. Everything
+// else (TLS, HTTP/2, S3 bodies, small files) is copied through a pooled buffer.
+func (dw *deadlineExtendingResponseWriter) ReadFrom(src io.Reader) (int64, error) {
+	lr, limited := src.(*io.LimitedReader)
+	rf, canReadFrom := dw.ResponseWriter.(io.ReaderFrom)
+	if !limited || !canReadFrom || !dw.plainHTTP1 || lr.N < minSendfileBytes {
+		return dw.copyBuffered(src)
+	}
+	if _, isFile := lr.R.(*os.File); !isFile {
+		return dw.copyBuffered(src)
+	}
+
+	var total int64
+	for lr.N > 0 {
+		// net.sendFile unwraps exactly one LimitedReader, so build a fresh one around the file.
+		step := &io.LimitedReader{R: lr.R, N: min(lr.N, transferProgressBatchBytes)}
+		want := step.N
+		n, err := rf.ReadFrom(step)
+		total += n
+		lr.N -= n
+		dw.progress(n)
+		if err != nil || n < want {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func (dw *deadlineExtendingResponseWriter) copyBuffered(src io.Reader) (int64, error) {
+	buf := transferBufPool.Get().(*[]byte)
+	defer transferBufPool.Put(buf)
+	// Hide ReadFrom/WriteTo so io.CopyBuffer really uses buf instead of recursing.
+	return io.CopyBuffer(struct{ io.Writer }{dw}, struct{ io.Reader }{src}, *buf)
+}
+
+func (dw *deadlineExtendingResponseWriter) Write(p []byte) (int, error) {
+	n, err := dw.ResponseWriter.Write(p)
+	dw.progress(int64(n))
 	return n, err
 }
 
@@ -298,15 +323,18 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/files", s.requireAuth(s.filesHandler))
 	mux.HandleFunc("/edit", s.requireAuth(s.editFileHandler))
 	mux.HandleFunc("/delete", s.requireAuth(s.deleteHandler))
-	mux.HandleFunc("/api/files/stats", s.requireAuth(s.fileStatsAPIHandler))
+	mux.HandleFunc("/api/files/stats", s.allowToken(scopeRead, s.requireAuth(s.fileStatsAPIHandler)))
+	// JSON file API for scripts, with API tokens (api_files.go, tokens.go)
+	mux.HandleFunc("/api/files", s.apiFilesHandler)
+	mux.HandleFunc("/api/files/{id}", s.apiFileHandler)
 	mux.HandleFunc("/api/admin/storage/scan", s.requireAuth(s.adminScanStorageHandler))
 	mux.HandleFunc("/api/admin/storage/import", s.requireAuth(s.adminImportStorageHandler))
 	mux.HandleFunc("/api/admin/storage/test_s3", s.requireAuth(s.adminTestS3Handler))
 	// File Upload routes (upload.go)
 	mux.HandleFunc("/upload", s.requireAuth(s.uploadHandler))
-	mux.HandleFunc("/api/upload/init", s.requireAuth(s.chunkUploadInitHandler))
-	mux.HandleFunc("/api/upload/chunk", s.requireAuth(s.chunkUploadHandler))
-	mux.HandleFunc("/api/upload/complete", s.requireAuth(s.chunkUploadCompleteHandler))
+	mux.HandleFunc("/api/upload/init", s.allowToken(scopeUpload, s.requireAuth(s.chunkUploadInitHandler)))
+	mux.HandleFunc("/api/upload/chunk", s.allowToken(scopeUpload, s.requireAuth(s.chunkUploadHandler)))
+	mux.HandleFunc("/api/upload/complete", s.allowToken(scopeUpload, s.requireAuth(s.chunkUploadCompleteHandler)))
 	// Settings & User Administration routes (settings.go)
 	mux.HandleFunc("/settings", s.requireAuth(s.settingsHandler))
 	mux.HandleFunc("/settings/action/", s.requireAuth(s.settingsActionHandler))
@@ -324,6 +352,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/settings/2fa/generate", s.requireAuth(s.totpGenerateHandler))
 	mux.HandleFunc("/settings/2fa/verify", s.requireAuth(s.totpVerifyHandler))
 	mux.HandleFunc("/settings/2fa/disable", s.requireAuth(s.totpDisableHandler))
+	mux.HandleFunc("/settings/tokens/create", s.requireAuth(s.createTokenHandler))
+	mux.HandleFunc("/settings/tokens/delete", s.requireAuth(s.deleteTokenHandler))
+	mux.HandleFunc("/settings/data_key", s.requireAuth(s.changeDataKeyHandler))
 	mux.HandleFunc("/settings/recovery/generate", s.requireAuth(s.recoveryGenerateHandler))
 	mux.HandleFunc("/settings/recovery/ack", s.requireAuth(s.recoveryAckHandler))
 	mux.HandleFunc("/webauthn/register/begin", s.requireAuth(s.webAuthnRegisterBegin))
@@ -333,20 +364,14 @@ func (s *Server) routes() http.Handler {
 	// Main Dashboard route (render.go)
 	mux.HandleFunc("/", s.dashboardHandler)
 
-	cop := http.NewCrossOriginProtection()
+	cop := s.cop
+	if cop == nil {
+		cop = http.NewCrossOriginProtection()
+		s.cop = cop
+	}
 	s.mu.RLock()
 	if s.cfg != nil && s.cfg.Domain != "" {
-		schema := "http"
-		if s.cfg.SSL || s.cfg.ReverseProxy {
-			schema = "https"
-		}
-		domain := s.cfg.Domain
-		if !strings.Contains(domain, ":") && !s.cfg.ReverseProxy {
-			if (schema == "http" && s.cfg.Port != 80 && s.cfg.Port > 0) || (schema == "https" && s.cfg.Port != 443 && s.cfg.Port > 0) {
-				domain = fmt.Sprintf("%s:%d", domain, s.cfg.Port)
-			}
-		}
-		_ = cop.AddTrustedOrigin(fmt.Sprintf("%s://%s", schema, domain))
+		_ = cop.AddTrustedOrigin(publicOrigin(s.cfg))
 	}
 	s.mu.RUnlock()
 
@@ -369,6 +394,8 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Content-Security-Policy", defaultAppCSP)
+		// Pages and API answers contain private data; handlers of public content set their own value.
+		h.Set("Cache-Control", "no-store")
 		if hsts {
 			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 		}
@@ -379,7 +406,7 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 // requestBodyLimitMiddleware applies a 1 MB default request body limit to all routes that are not file/chunk upload routes
 func (s *Server) requestBodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil && r.URL.Path != "/upload" && r.URL.Path != "/api/upload/chunk" && r.URL.Path != "/settings/action/appearance" {
+		if r.Body != nil && r.URL.Path != "/upload" && r.URL.Path != "/api/upload/chunk" && (r.URL.Path != "/api/files" || r.Method != http.MethodPost) && r.URL.Path != "/settings/action/appearance" {
 			r.Body = http.MaxBytesReader(w, r.Body, defaultMaxBodyBytes)
 		}
 		next.ServeHTTP(w, r)
@@ -438,19 +465,23 @@ func isPrivateOrLocalHost(host string) bool {
 	return false
 }
 
+// serverTLSConfig is used when FileLine terminates TLS itself. CurvePreferences stays unset on purpose:
+// Go's defaults then offer the hybrid post-quantum key exchanges (X25519MLKEM768 and others) to clients
+// that support them and X25519 or P-256 to the rest. Listing curves here would turn that off.
+func serverTLSConfig() *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS12}
+}
+
 // Start begins listening for HTTP requests.
 func (s *Server) Start() error {
+	if s.cfg.ReverseProxy && len(s.cfg.TrustedProxies) == 0 {
+		logger.Warn("reverse_proxy is on but trusted_proxies is empty: every visitor seems to come from the proxy's address, so one person's failed logins can block everyone. Set trusted_proxies to the proxy's address.")
+	}
 	if s.cfg.SSL {
 		if s.cfg.SSLCertPath == "" || s.cfg.SSLKeyPath == "" {
 			return fmt.Errorf("SSL is enabled but cert or key path is missing")
 		}
-		s.httpServer.TLSConfig = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			CurvePreferences: []tls.CurveID{
-				tls.CurveP256,
-				tls.X25519,
-			},
-		}
+		s.httpServer.TLSConfig = serverTLSConfig()
 		logger.Info("Server listening on https://localhost:%d", s.cfg.Port)
 		err := s.httpServer.ListenAndServeTLS(s.cfg.SSLCertPath, s.cfg.SSLKeyPath)
 		if err != nil && isPermissionDenied(err) && s.cfg.Port < 1024 {
@@ -536,8 +567,10 @@ func (s *Server) FlushReads(ctx context.Context) {
 
 func (s *Server) runReadBatchWriter() {
 	defer s.readsWg.Done()
-	ticker := time.NewTicker(readBatchFlushWindow)
-	defer ticker.Stop()
+	// Armed when a batch gets its first event, so an idle server does not wake up at all.
+	timer := time.NewTimer(readBatchFlushWindow)
+	timer.Stop()
+	defer timer.Stop()
 
 	batch := make([]db.ReadEvent, 0, readBatchMaxEvents)
 	flush := func() {
@@ -585,10 +618,14 @@ func (s *Server) runReadBatchWriter() {
 			}
 		case ev := <-s.reads:
 			batch = append(batch, ev)
+			if len(batch) == 1 {
+				timer.Reset(readBatchFlushWindow)
+			}
 			if len(batch) >= readBatchMaxEvents {
 				flush()
+				timer.Stop()
 			}
-		case <-ticker.C:
+		case <-timer.C:
 			flush()
 		case done := <-s.readsFlushCh:
 			drainChannel()
@@ -598,6 +635,12 @@ func (s *Server) runReadBatchWriter() {
 }
 
 func (s *Server) limiter() *authRateLimiter {
+	s.mu.RLock()
+	l := s.authLimiter
+	s.mu.RUnlock()
+	if l != nil {
+		return l
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.authLimiter == nil {
@@ -693,6 +736,7 @@ func (s *Server) initDrives(ctx context.Context) {
 	}
 }
 
+// getProvider locks s.mu itself: calling it with s.mu held deadlocks as soon as a writer is waiting.
 func (s *Server) getProvider(driveID string) storage.Provider {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -809,6 +853,16 @@ func (rw *responseWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// ReadFrom delegates to the wrapped writer so sendfile(2) keeps working when requests are logged.
+func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error) {
+	if !rw.wroteHeader {
+		rw.WriteHeader(http.StatusOK)
+	}
+	n, err := io.Copy(rw.ResponseWriter, src)
+	rw.bytesWritten += n
+	return n, err
+}
+
 func (rw *responseWriter) Flush() {
 	if f, ok := rw.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
@@ -919,6 +973,11 @@ func (s *Server) clientIP(r *http.Request) string {
 
 func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// HTTP requests are only logged in debug mode; skip all bookkeeping otherwise.
+		if !logger.IsDebug() {
+			next.ServeHTTP(w, r)
+			return
+		}
 		start := time.Now()
 		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 		holder := &requestAuthHolder{}

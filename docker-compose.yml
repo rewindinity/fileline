@@ -9,3 +9,18 @@ services:
       - ./data:/app/data
       - ./uploads:/app/uploads
       - ./chunks:/app/chunks
+    # Container starts as root only to chown the mounted dirs, then drops to an unprivileged user.
+    # Optional: PUID/PGID select that user (default 65532).
+    # environment:
+    #   - PUID=65532
+    #   - PGID=65532
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+      - FOWNER

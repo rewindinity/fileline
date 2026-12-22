@@ -174,7 +174,7 @@ func TestFileStats(t *testing.T) {
 	}
 
 	// Test UpdateFile toggle stats
-	if err := UpdateFile(ctx, database, fetched.ID, "doc_updated", "doc_updated", false, false); err != nil {
+	if err := UpdateFile(ctx, database, &File{ID: fetched.ID, CustomName: "doc_updated", URLPath: "doc_updated"}, false); err != nil {
 		t.Fatalf("failed to update file: %v", err)
 	}
 	updated, _ := GetFileByID(ctx, database, fetched.ID)
@@ -258,11 +258,19 @@ func TestPerf03_QueryPlansAndIndexes(t *testing.T) {
 		t.Errorf("unexpected full scan or temp B-tree in admin GetRecentFiles plan:\n%s", plan2)
 	}
 
-	// 3. GetUserTotalStorage must use idx_files_user_uploaded instead of scanning files
+	// 3. GetUserTotalStorage must be answered from the covering index alone, without reading file rows
 	plan3 := explainPlan("SELECT SUM(size) FROM files WHERE user_id = $1", 1)
 	t.Logf("GetUserTotalStorage plan:\n%s", plan3)
-	if !containsAll(plan3, "idx_files_user_uploaded") {
-		t.Errorf("expected GetUserTotalStorage to use idx_files_user_uploaded, got:\n%s", plan3)
+	if !containsAll(plan3, "COVERING INDEX idx_files_user_size") {
+		t.Errorf("expected GetUserTotalStorage to use the covering index idx_files_user_size, got:\n%s", plan3)
+	}
+
+	// 4. GetFileStats must be answered from the covering index alone
+	plan4 := explainPlan(`SELECT device_type, COUNT(*), SUM(CASE WHEN read_at >= $1 THEN 1 ELSE 0 END), MAX(read_at)
+		FROM file_reads WHERE file_id = $2 GROUP BY device_type`, "2026-10-17 00:00:00", 1)
+	t.Logf("GetFileStats plan:\n%s", plan4)
+	if !containsAll(plan4, "COVERING INDEX idx_file_reads_file_at_device") {
+		t.Errorf("expected GetFileStats to use the covering index idx_file_reads_file_at_device, got:\n%s", plan4)
 	}
 }
 
@@ -1071,5 +1079,53 @@ func TestGetAllStoragePaths(t *testing.T) {
 	}
 	if len(paths) != 2 || !paths["storage-key-1"] || !paths["storage-key-2"] {
 		t.Errorf("expected paths to contain storage-key-1 and storage-key-2, got %+v", paths)
+	}
+}
+
+func TestMigrate_ReplacesOldReadIndex(t *testing.T) {
+	ctx := context.Background()
+	database, err := InitDB(ctx, &config.Config{DBType: "sqlite", SQLiteURL: ":memory:"})
+	if err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+	defer database.Close()
+	if err := Migrate(ctx, database, "sqlite"); err != nil {
+		t.Fatalf("Migrate failed: %v", err)
+	}
+	// Bring the schema back to what earlier versions created, then upgrade it
+	for _, q := range []string{
+		"DROP INDEX idx_file_reads_file_at_device",
+		"DROP INDEX idx_files_user_size",
+		"CREATE INDEX idx_file_reads_file_at ON file_reads(file_id, read_at)",
+		"INSERT INTO file_reads (file_id, device_type) VALUES (1, 'pc')",
+	} {
+		if _, err := database.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	for range 2 { // the second run must be a no-op
+		if err := Migrate(ctx, database, "sqlite"); err != nil {
+			t.Fatalf("Migrate on an existing database failed: %v", err)
+		}
+	}
+	indexes := map[string]bool{}
+	rows, err := database.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type = 'index'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		indexes[name] = true
+	}
+	if !indexes["idx_file_reads_file_at_device"] || !indexes["idx_files_user_size"] || indexes["idx_file_reads_file_at"] {
+		t.Errorf("unexpected indexes after upgrade: %v", indexes)
+	}
+	stats, err := GetFileStats(ctx, database, 1)
+	if err != nil || stats.TotalReads != 1 || stats.PC.Count != 1 {
+		t.Errorf("stats after upgrade = %+v, %v", stats, err)
 	}
 }

@@ -1,0 +1,28 @@
+{{template "base.html" .}}
+
+{{define "content"}}
+<div>
+    {{if .Error}}
+    <div class="alert alert-error">
+        <i class="bx bxs-error-circle" style="font-size: 1.25rem;"></i>
+        <span>{{ T .Language .Error }}</span>
+    </div>
+    {{end}}
+
+    {{if .FileName}}
+    <p style="text-align: center; overflow-wrap: anywhere;"><strong>{{.FileName}}</strong><br><span class="text-muted">{{FormatSize .FileSize}}</span></p>
+    {{end}}
+    {{if .NeedsPassword}}<p class="text-muted" style="text-align: center;">{{ T .Language "This file is protected with a password." }}</p>{{end}}
+    {{if .Limited}}<p class="text-muted" style="text-align: center;">{{ T .Language "This file can only be downloaded a limited number of times. Continuing uses one download." }}</p>{{end}}
+
+    <form method="POST" action="{{.Action}}" style="margin-top: 1.5rem;">
+        {{if .NeedsPassword}}
+        <div class="form-group">
+            <label for="password">{{ T .Language "Password" }}</label>
+            <input type="password" id="password" name="password" required autofocus autocomplete="off">
+        </div>
+        {{end}}
+        <button type="submit" class="btn btn-primary btn-block">{{ T .Language "Open file" }}</button>
+    </form>
+</div>
+{{end}}

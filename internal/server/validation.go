@@ -17,6 +17,8 @@ const (
 	maxUsernameLength = 32
 	maxURLPathLength  = 128
 	maxCustomNameLen  = 255
+
+	maxPasskeyNameLength = 64
 )
 
 var allowedThemes = map[string]struct{}{

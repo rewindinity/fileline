@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -15,7 +16,6 @@ import (
 	"fileline/internal/db"
 	"fileline/internal/logger"
 	"fileline/internal/translations"
-	"fileline/web"
 )
 
 const maxPoolBufferSize = 1 << 20 // 1 MiB
@@ -38,6 +38,22 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 		s.internalError(w, r, "Template not found: "+name, nil)
 		return
 	}
+	s.mu.RLock()
+	minifyEnabled := s.cfg == nil || s.cfg.MinifyResponses
+	gzipEnabled := s.cfg == nil || s.cfg.GzipEnabled
+	s.mu.RUnlock()
+	useGzip := gzipEnabled && r != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
+
+	status := http.StatusOK
+	if len(statusCode) > 0 && statusCode[0] > 0 {
+		status = statusCode[0]
+	} else if name == "404.html" {
+		status = http.StatusNotFound
+	}
+
+	var guestKey guestPageKey
+	var isGuestPage bool
+
 	// Inject language into data if it's a map
 	if m, ok := data.(map[string]interface{}); ok {
 		s.mu.RLock()
@@ -125,16 +141,17 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 		m["Language"] = lang
 		m["Languages"] = translations.AvailableLanguages()
 		m["LanguageNames"] = translations.LanguageNames
+
+		if guestKey, isGuestPage = newGuestPageKey(name, m, lang, minifyEnabled, useGzip); isGuestPage {
+			if page, ok := s.guestPages.get(guestKey); ok {
+				writeHTML(w, status, page.body, useGzip)
+				return
+			}
+		}
 	}
 
-	buf := templateBufferPool.Get().(*bytes.Buffer)
-	buf.Reset()
-	defer func() {
-		if buf.Cap() <= maxPoolBufferSize {
-			buf.Reset()
-			templateBufferPool.Put(buf)
-		}
-	}()
+	buf := getTemplateBuffer()
+	defer putTemplateBuffer(buf)
 
 	if err := t.ExecuteTemplate(buf, name, data); err != nil {
 		logger.Error("Error rendering template %s: %v", name, err)
@@ -144,37 +161,52 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 
 	body := buf.Bytes()
 
-	s.mu.RLock()
-	minifyEnabled := s.cfg == nil || s.cfg.MinifyResponses
-	gzipEnabled := s.cfg == nil || s.cfg.GzipEnabled
-	s.mu.RUnlock()
-
 	if minifyEnabled {
-		body = formatHTMLSingleLine(body)
+		minified := getTemplateBuffer()
+		defer putTemplateBuffer(minified)
+		minified.Grow(len(body))
+		// append may outgrow the pooled buffer (comments get longer); body then simply owns its memory.
+		body = appendHTMLSingleLine(minified.AvailableBuffer(), body)
 	}
 
-	status := http.StatusOK
-	if len(statusCode) > 0 && statusCode[0] > 0 {
-		status = statusCode[0]
-	} else if name == "404.html" {
-		status = http.StatusNotFound
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-
-	if gzipEnabled && r != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Header().Set("Content-Encoding", "gzip")
-		w.Header().Set("Vary", "Accept-Encoding")
-		w.WriteHeader(status)
+	if useGzip {
+		compressed := getTemplateBuffer()
+		defer putTemplateBuffer(compressed)
 		gz := gzipWriterPool.Get().(*gzip.Writer)
-		gz.Reset(w)
+		gz.Reset(compressed)
 		_, _ = gz.Write(body)
 		_ = gz.Close()
 		gzipWriterPool.Put(gz)
-		return
+		body = compressed.Bytes()
 	}
 
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	if isGuestPage {
+		s.guestPages.put(guestKey, body)
+	}
+	writeHTML(w, status, body, useGzip)
+}
+
+func getTemplateBuffer() *bytes.Buffer {
+	buf := templateBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	return buf
+}
+
+func putTemplateBuffer(buf *bytes.Buffer) {
+	if buf.Cap() <= maxPoolBufferSize {
+		templateBufferPool.Put(buf)
+	}
+}
+
+// writeHTML sends a finished page. Knowing the full body avoids chunked encoding.
+func writeHTML(w http.ResponseWriter, status int, body []byte, gzipped bool) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	if gzipped {
+		h.Set("Content-Encoding", "gzip")
+		h.Set("Vary", "Accept-Encoding")
+	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
@@ -268,31 +300,35 @@ func (s *Server) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func isLogoFileName(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".svg":
+		return filepath.Base(name) == name
+	}
+	return false
+}
+
 func (s *Server) logoHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	customLogo := s.cfg.CustomLogo
 	s.mu.RUnlock()
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	w.Header().Set("Pragma", "no-cache")
-	w.Header().Set("Expires", "0")
+	// Browsers may keep the logo but must revalidate it on every use, so a new logo shows up at once
+	// and an unchanged one costs a 304 instead of the whole image.
+	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
 
-	if customLogo == "" || customLogo == "/static/logo.svg" {
-		http.ServeFileFS(w, r, web.Static(), "logo.svg")
-		return
+	if customLogo != "" && customLogo != "/static/logo.svg" {
+		// The directory also holds config.json and the database: only ever serve an image from it.
+		cleanLogo := filepath.Base(filepath.Clean(customLogo))
+		if isLogoFileName(cleanLogo) {
+			logoPath := filepath.Join("data", cleanLogo)
+			if fi, err := os.Stat(logoPath); err == nil {
+				w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size()))
+				http.ServeFile(w, r, logoPath)
+				return
+			}
+		}
 	}
-
-	cleanLogo := filepath.Base(filepath.Clean(customLogo))
-	if cleanLogo == "." || cleanLogo == "/" || strings.Contains(cleanLogo, "..") {
-		http.ServeFileFS(w, r, web.Static(), "logo.svg")
-		return
-	}
-
-	logoPath := filepath.Join("data", cleanLogo)
-	if _, err := os.Stat(logoPath); err == nil {
-		http.ServeFile(w, r, logoPath)
-	} else {
-		http.ServeFileFS(w, r, web.Static(), "logo.svg")
-	}
+	s.serveStaticAsset(w, r, s.staticCache["logo.svg"])
 }
