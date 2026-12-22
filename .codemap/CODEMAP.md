@@ -11,7 +11,7 @@ main symbols. Every symbol with its file and line is in [`symbols.txt`](symbols.
 
 | Language | Files | Test files | Lines | Symbols |
 |---|--:|--:|--:|--:|
-| Go | 45 | 14 | 22,246 | 692 |
+| Go | 52 | 17 | 24,488 | 837 |
 
 ## Entry points
 
@@ -21,13 +21,13 @@ main symbols. Every symbol with its file and line is in [`symbols.txt`](symbols.
 
 | Directory | Files | Lines | Purpose | Main symbols |
 |---|--:|--:|---|---|
-| `cmd/server/` | 1 | 220 | package `main`. | `main`, `resolveConfigPath`, `runHealthCheck` |
+| `cmd/server/` | 1 | 226 | package `main`. | `main`, `resolveConfigPath`, `runHealthCheck` |
 | `internal/auth/` | 1 | 78 |  | `Passkey`, `WebAuthnUser`, `NewWebAuthnUser` |
-| `internal/config/` | 2 | 1,024 |  | `Config`, `ConfigView`, `Drive`, `DriveView`, `DefaultConfig`, `GenerateDataKey`, `GenerateJWTKey`, `IsValidJWTKey`, `Load`, `NormalizeS3Mode` |
-| `internal/db/` | 7 | 2,537 |  | `DeviceStat`, `EmbedConfig`, `File`, `FilePage`, `FilePageOpts`, `FileStats`, `ReadEvent`, `User`, `CreateAdmin`, `CreateSubuser` +51 more |
+| `internal/config/` | 2 | 1,097 |  | `Config`, `ConfigView`, `Drive`, `DriveView`, `DefaultConfig`, `GenerateDataKey`, `GenerateJWTKey`, `IsValidJWTKey`, `Load`, `NormalizeS3Mode` |
+| `internal/db/` | 8 | 2,754 |  | `DeviceStat`, `EmbedConfig`, `File`, `FilePage`, `FilePageOpts`, `FileStats`, `ReadEvent`, `User`, `CheckFileKeys`, `CreateAdmin` +59 more |
 | `internal/logger/` | 2 | 330 |  | `Action`, `Audit`, `Debug`, `Error`, `FormatBytes`, `HTTP`, `Info`, `IsDebug`, `ResetOutput`, `Sanitize` +5 more |
-| `internal/server/` | 25 | 16,056 |  | `ChunkUpload`, `ScannedFileView`, `Server`, `New`, `SetChunkBaseDir`, `appendHTMLPart`, `appendHTMLSingleLine`, `appendRandomURLPathSuffix`, `authBucket`, `authHolderCtxKey` +103 more |
-| `internal/storage/` | 3 | 1,617 |  | `DiskFallbackStagedUpload`, `ListableProvider`, `LocalProvider`, `PresignProvider`, `Provider`, `RangeProvider`, `RangedObject`, `S3Provider`, `SeekableProvider`, `StagedProvider` +20 more |
-| `internal/translations/` | 2 | 197 |  | `AvailableLanguages`, `FS`, `Get`, `GetString`, `IsAvailable`, `Load`, `init`, `loaded` |
+| `internal/server/` | 29 | 17,367 |  | `ChunkUpload`, `ScannedFileView`, `Server`, `New`, `SetChunkBaseDir`, `appendHTMLPart`, `appendHTMLSingleLine`, `appendRandomURLPathSuffix`, `authAttempt`, `authBucket` +123 more |
+| `internal/storage/` | 5 | 2,246 |  | `DiskFallbackStagedUpload`, `FileCipher`, `ListableProvider`, `LocalProvider`, `PresignProvider`, `Provider`, `RangeProvider`, `RangedObject`, `S3Provider`, `SeekableProvider` +33 more |
+| `internal/translations/` | 2 | 203 |  | `AvailableLanguages`, `FS`, `Get`, `GetString`, `Has`, `IsAvailable`, `Load`, `init`, `loaded` |
 | `web/` | 2 | 187 |  | `Static`, `Templates`, `init` |
 

@@ -399,5 +399,12 @@
   "HTTPS domain requires built-in SSL or a reverse proxy": "HTTPS domain requires built-in SSL or a reverse proxy",
   "This device already has a passkey registered for this account.": "This device already has a passkey registered for this account.",
   "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser.": "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser.",
-  "Passkey prompt was cancelled or timed out.": "Passkey prompt was cancelled or timed out."
+  "Passkey prompt was cancelled or timed out.": "Passkey prompt was cancelled or timed out.",
+  "Encryption at Rest": "Crittografia dei dati archiviati",
+  "Encrypt newly uploaded files": "Crittografa i nuovi file caricati",
+  "Files are encrypted before they are written to a drive. Existing and imported files stay as they are. Back up the data key: without it, encrypted files cannot be recovered.": "I file vengono crittografati prima di essere scritti su un'unità. I file esistenti e importati restano invariati. Esegui il backup della chiave dati: senza di essa i file crittografati non possono essere recuperati.",
+  "Encryption needs a data key of at least 32 characters": "La crittografia richiede una chiave dati di almeno 32 caratteri",
+  "Incorrect current password or 2FA code": "Password attuale o codice 2FA non corretti",
+  "Too many failed attempts. Please try again later.": "Troppi tentativi non riusciti. Riprova più tardi.",
+  "Invalid storage path": "Percorso di archiviazione non valido"
 }

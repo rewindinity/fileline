@@ -17,7 +17,7 @@ Form posts from the settings pages; each redirects back with a message.
 | `appearance` | everyone (global fields: admin) | `theme`, `language`, `accent`, `use_global_accent`, `custom_accent_hex`; admin: `global_theme`, `global_language`, `block_indexing`, `gzip_enabled`, `minify_responses`, `custom_logo_file` (multipart, max 5 MB) |
 | `embed` | everyone | `embed_enabled`, `embed_social`, `embed_direct`, `embed_color`, `embed_use_accent`, `embed_site_name`, `embed_custom_text`, `embed_show_title`, `embed_show_size`, `embed_show_date`, `embed_show_author` |
 | `password` | everyone | `current_password`, `new_password` |
-| `storage` | **admin** | `storage_type`, `local_path`, `s3_*`, `drives_json`, `default_drive_id`, `max_upload_size_mb`, `chunk_threshold_mb`, `chunk_size_mb` |
+| `storage` | **admin** | `storage_type`, `local_path`, `s3_*`, `drives_json`, `default_drive_id`, `max_upload_size_mb`, `chunk_threshold_mb`, `chunk_size_mb`; `encrypt_files` (`on`) counts only together with `encryption_settings_present=1` |
 | `network` | **admin** | `domain`, `reverse_proxy`, `trusted_proxies` |
 | `indexing` | **admin** | `block_indexing` |
 | `compression` | **admin** | `gzip_enabled`, `minify_responses` |

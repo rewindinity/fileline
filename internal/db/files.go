@@ -23,6 +23,8 @@ type File struct {
 	UserID       int
 	UploadedAt   time.Time
 	StatsEnabled bool
+	// EncKey is the wrapped content key (see NewFileKey), empty for files stored as they are.
+	EncKey        string
 	TotalReads    int64
 	Reads24h      int64
 	OwnerUsername string
@@ -48,17 +50,17 @@ type FileStats struct {
 
 // InsertFile inserts a new file record into the database
 func InsertFile(ctx context.Context, db *sql.DB, f *File) error {
-	query := `INSERT INTO files (original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, stats_enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
-	_, err := db.ExecContext(ctx, query, f.OriginalName, f.CustomName, f.URLPath, f.Size, f.IsPrivate, f.StorageType, f.StoragePath, f.UserID, f.StatsEnabled)
+	query := `INSERT INTO files (original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, stats_enabled, enc_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
+	_, err := db.ExecContext(ctx, query, f.OriginalName, f.CustomName, f.URLPath, f.Size, f.IsPrivate, f.StorageType, f.StoragePath, f.UserID, f.StatsEnabled, f.EncKey)
 	return err
 }
 
 // GetFileByURL retrieves a file by its URL path
 func GetFileByURL(ctx context.Context, db *sql.DB, urlPath string) (*File, error) {
 	f := &File{}
-	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled FROM files WHERE url_path = $1`
+	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled, COALESCE(enc_key, '') FROM files WHERE url_path = $1`
 	err := queryRowCached(ctx, db, query, urlPath).Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size,
-		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled)
+		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled, &f.EncKey)
 	if err != nil {
 		return nil, err
 	}
@@ -298,10 +300,10 @@ func GetAllStoragePaths(ctx context.Context, database *sql.DB) (map[string]bool,
 // GetFileByID retrieves a file by its ID
 func GetFileByID(ctx context.Context, db *sql.DB, id int) (*File, error) {
 	f := &File{}
-	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled FROM files WHERE id = $1`
+	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled, COALESCE(enc_key, '') FROM files WHERE id = $1`
 	err := queryRowCached(ctx, db, query, id).Scan(
 		&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size,
-		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled)
+		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled, &f.EncKey)
 	if err != nil {
 		return nil, err
 	}

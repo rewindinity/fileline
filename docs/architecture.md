@@ -38,8 +38,16 @@ client ─▶ recovery ─▶ logging ─▶ security headers ─▶ indexing pr
 - **CSRF**: state-changing requests are checked by Go's `http.CrossOriginProtection`
   (`Sec-Fetch-Site`/`Origin`), with the configured public origin trusted.
 - **2FA**: TOTP (secrets encrypted with AES-GCM using `data_key`), WebAuthn passkeys and one
-  recovery code. Passwords use bcrypt. Login, 2FA and reset attempts are rate limited per client IP
-  (`trusted_proxies` decides when `X-Forwarded-For` is believed).
+  recovery code. Passwords use bcrypt. A passkey used without PIN or biometrics still needs the TOTP
+  code of an account that has one. Adding a passkey, changing 2FA, the recovery code or the password
+  requires the password or a TOTP code again (`reauthenticate`).
+- **Rate limits** (`ratelimit.go`) reserve an attempt *before* the credential is checked, so parallel
+  requests cannot exceed them. They count per client (IPv6: per /64; `trusted_proxies` decides when
+  `X-Forwarded-For` is believed) and per account. A signed `fl_device` cookie gives browsers that
+  logged in before their own account counter, so strangers cannot lock the owner out of them.
+- **Messages in redirects** (`?error=`, `?success=`) are shown only if FileLine uses them itself
+  (`notices.go`).
+- **Locks**: `getProvider` and `limiter` take `s.mu`; never call them while holding it.
 
 ## Files and uploads
 
@@ -52,7 +60,10 @@ client ─▶ recovery ─▶ logging ─▶ security headers ─▶ indexing pr
   Private files answer 404 to everyone but the owner and admins.
 - Reads are recorded (device type from the User-Agent, bots separated) by a batching writer, for
   the per-file statistics.
-- A background janitor removes expired chunk uploads.
+- A background janitor removes expired chunk uploads and temporary files a crash left behind.
+- With `encrypt_files`, content is encrypted while it is received (`internal/storage/encrypt.go`);
+  `files.enc_key` holds the wrapped key and is empty for unencrypted files. See
+  [security.md](security.md).
 
 ## Performance notes
 
@@ -81,6 +92,7 @@ Tables: `users` (role `admin` or subuser, quota, 2FA and passkey data, session v
 
 ## Secrets in `config.json`
 
-`jwt_key` signs sessions; `data_key` encrypts TOTP secrets. Both are generated on first start if
-missing (or come from `FL_JWT_KEY` / `FL_DATA_KEY`). Losing `data_key` disables everyone's TOTP;
+`jwt_key` signs sessions; `data_key` encrypts TOTP secrets and file keys. Both are generated on first start if
+missing (or come from `FL_JWT_KEY` / `FL_DATA_KEY`). Losing `data_key` disables everyone's TOTP
+and makes encrypted files unreadable;
 changing `jwt_key` logs everyone out.

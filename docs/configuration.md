@@ -43,6 +43,7 @@ For production environments, reverse proxies, S3 cloud storage, multi-drive arra
   "max_upload_size_mb": 4096,
   "chunk_threshold_mb": 50,
   "chunk_size_mb": 10,
+  "encrypt_files": false,
   "s3_endpoint": "",
   "s3_region": "",
   "s3_bucket": "",
@@ -91,7 +92,7 @@ For production environments, reverse proxies, S3 cloud storage, multi-drive arra
 | `postgres_url`       | `string`   | `""`                     | PostgreSQL connection string (e.g. `postgres://user:pass@host:5432/db?sslmode=disable`).             |
 | `port`               | `integer`  | `8080`                   | Port the HTTP(S) server listens on.                                                                  |
 | `domain`             | `string`   | `"localhost"`            | Canonical domain or IP. Required for WebAuthn/Passkey registration and share link generation.        |
-| `ssl`                | `boolean`  | `false`                  | Enables built-in TLS listener (requires `ssl_cert_path` and `ssl_key_path`).                         |
+| `ssl`                | `boolean`  | `false`                  | Built-in TLS 1.2/1.3 with post-quantum key exchange (needs `ssl_cert_path` and `ssl_key_path`).      |
 | `ssl_cert_path`      | `string`   | `""`                     | Path to TLS certificate file (`fullchain.pem`).                                                      |
 | `ssl_key_path`       | `string`   | `""`                     | Path to TLS private key file (`privkey.pem`).                                                        |
 | `reverse_proxy`      | `boolean`  | `false`                  | Enables processing of `X-Forwarded-*` headers when placed behind Caddy, Nginx, or Traefik.           |
@@ -102,6 +103,7 @@ For production environments, reverse proxies, S3 cloud storage, multi-drive arra
 | `max_upload_size_mb` | `integer`  | `1024`                   | Maximum upload size in megabytes (`0` for unlimited).                                                |
 | `chunk_threshold_mb` | `integer`  | `50`                     | Files larger than this threshold are uploaded in chunks by the browser.                              |
 | `chunk_size_mb`      | `integer`  | `10`                     | Size of each upload chunk in megabytes.                                                              |
+| `encrypt_files`      | `boolean`  | `false`                  | Encrypts newly uploaded files before they reach a drive. Needs `data_key`. See [security.md](security.md). |
 | `s3_endpoint`        | `string`   | `""`                     | S3 API endpoint URL (for Cloudflare R2, MinIO, AWS S3, Wasabi, B2).                                  |
 | `s3_region`          | `string`   | `""`                     | S3 region (e.g. `auto`, `us-east-1`, `eu-central-1`).                                                |
 | `s3_bucket`          | `string`   | `""`                     | S3 bucket name.                                                                                      |
@@ -138,13 +140,14 @@ All settings can be overridden via environment variables (or configured purely w
 | `FL_MAX_UPLOAD_SIZE_MB` | `max_upload_size_mb` | Maximum allowed upload size (MB)                                           |
 | `FL_CHUNK_THRESHOLD_MB` | `chunk_threshold_mb` | Chunking threshold (MB)                                                    |
 | `FL_CHUNK_SIZE_MB`      | `chunk_size_mb`      | Upload chunk size (MB)                                                     |
+| `FL_ENCRYPT_FILES`      | `encrypt_files`      | Encrypt newly uploaded files (`true`/`false`; anything else stops the start) |
 | `FL_REVERSE_PROXY`      | `reverse_proxy`      | Enable reverse proxy mode (`true`/`false`)                                 |
 | `FL_TRUSTED_PROXIES`    | `trusted_proxies`    | Comma-separated list of trusted proxy CIDRs                                |
 | `FL_SSL`                | `ssl`                | Enable built-in TLS (`true`/`false`)                                       |
 | `FL_SSL_CERT_PATH`      | `ssl_cert_path`      | TLS certificate path                                                       |
 | `FL_SSL_KEY_PATH`       | `ssl_key_path`       | TLS private key path                                                       |
 | `FL_JWT_KEY`            | `jwt_key`            | 256-bit secret for signing session JWT tokens                              |
-| `FL_DATA_KEY`           | `data_key`           | 256-bit AES-GCM secret for encrypting 2FA secrets at rest                  |
+| `FL_DATA_KEY`           | `data_key`           | Secret that encrypts 2FA secrets and file keys. Back it up                 |
 | `FL_BLOCK_INDEXING`     | `block_indexing`     | Block search engine indexing (`true`/`false`)                              |
 | `FL_DEBUG`              | `debug`              | Verbose debug logging (`true`/`false`)                                     |
 

@@ -9,8 +9,10 @@ out/
 .env.local
 .env.*.local
 *.pem
+*.key
 *.crt
 *.pfx
+*.p12
 
 .DS_Store
 Thumbs.db
@@ -30,7 +32,8 @@ data/
 fileline-data/
 fileline-uploads/
 fileline-chunks/
-database.sqlite
+*.sqlite
+*.sqlite-*
 config.json
 fileline
 fileline-old

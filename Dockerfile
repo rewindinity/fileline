@@ -15,7 +15,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     mkdir -p /out/app/data /out/app/uploads /out/app/chunks && \
     chmod 0750 /out/app/data /out/app/uploads /out/app/chunks
 
-FROM alpine:3.21
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates tzdata su-exec \
     && addgroup -S -g 65532 fileline \

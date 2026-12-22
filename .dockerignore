@@ -2,10 +2,24 @@
 .github
 .vscode
 
+# User data and keys must never enter a build stage or its cache.
 uploads
 chunks
-database.sqlite
-config.json
+data
+fileline-data
+fileline-uploads
+fileline-chunks
+**/*.sqlite
+**/*.sqlite-*
+**/*.db
+**/config.json
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.crt
+**/*.pfx
+**/*.p12
 
 fileline
 fileline-old

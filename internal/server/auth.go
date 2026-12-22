@@ -22,7 +22,6 @@ import (
 	"fileline/internal/config"
 	"fileline/internal/db"
 	"fileline/internal/logger"
-	"fileline/internal/storage"
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/golang-jwt/jwt/v5"
@@ -58,7 +57,19 @@ const jwtIssuer = "fileline"
 type sessionClaims struct {
 	Username string `json:"username"`
 	Ver      *int   `json:"ver,omitempty"`
+	// UID ties the session to one account: a new user with the name of a deleted one is somebody else.
+	UID *int `json:"uid,omitempty"`
 	jwt.RegisteredClaims
+}
+
+// belongTo reports whether the session was issued to this very account and has not been revoked.
+// Sessions issued before the uid claim existed are accepted until they expire (24 hours).
+func (c *sessionClaims) belongTo(user *db.User) bool {
+	ver := 0
+	if c.Ver != nil {
+		ver = *c.Ver
+	}
+	return ver == user.SessionVersion && (c.UID == nil || *c.UID == user.ID)
 }
 
 // parseSessionClaims verifies a session JWT using strict HS256 options and returns the parsed claims.
@@ -118,11 +129,7 @@ func (s *Server) parseJWTUsername(tokenStr string) (string, bool) {
 		if err != nil || user == nil {
 			return "", false
 		}
-		tokenVer := 0
-		if claims.Ver != nil {
-			tokenVer = *claims.Ver
-		}
-		if tokenVer != user.SessionVersion {
+		if !claims.belongTo(user) {
 			return "", false
 		}
 	}
@@ -235,11 +242,7 @@ func (s *Server) parseSession(r *http.Request) (*db.User, bool) {
 	if err != nil || user == nil {
 		return nil, false
 	}
-	tokenVer := 0
-	if claims.Ver != nil {
-		tokenVer = *claims.Ver
-	}
-	if tokenVer != user.SessionVersion {
+	if !claims.belongTo(user) {
 		return nil, false
 	}
 	if h, ok := r.Context().Value(authHolderCtxKey{}).(*requestAuthHolder); ok && h != nil {
@@ -292,19 +295,21 @@ func (s *Server) setJWTCookie(w http.ResponseWriter, username string) {
 	}
 
 	ver := 0
+	var uid *int
 	if database != nil {
 		if u, err := db.GetUserByUsername(context.Background(), database, username); err == nil && u != nil {
-			ver = u.SessionVersion
+			ver, uid = u.SessionVersion, &u.ID
 		}
 	}
-	s.writeSessionCookie(w, username, ver, key, secure)
+	s.writeSessionCookie(w, username, uid, ver, key, secure)
 }
 
-func (s *Server) writeSessionCookie(w http.ResponseWriter, username string, sessionVersion int, key string, secure bool) {
+func (s *Server) writeSessionCookie(w http.ResponseWriter, username string, uid *int, sessionVersion int, key string, secure bool) {
 	now := time.Now()
 	claims := sessionClaims{
 		Username: username,
 		Ver:      &sessionVersion,
+		UID:      uid,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    jwtIssuer,
 			Subject:   username,
@@ -388,6 +393,58 @@ func validateSetupLocalPath(raw string) (string, error) {
 	return clean, nil
 }
 
+func (s *Server) validateLocalDrivePath(raw string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.validateLocalDrivePathLocked(raw)
+}
+
+// validateLocalDrivePathLocked accepts a directory for a local drive. Files in a drive can be imported
+// and downloaded, so the directories with FileLine's own keys, database and temporary files are refused
+// along with system directories. The caller holds s.mu.
+func (s *Server) validateLocalDrivePathLocked(raw string) (string, error) {
+	clean, err := validateSetupLocalPath(raw)
+	if err != nil {
+		return "", err
+	}
+	resolved := resolveDir(clean)
+	if isDisallowedSystemPath(resolved) {
+		return "", errors.New("invalid storage path")
+	}
+	private := []string{"data", chunkBaseDir(), filepath.Dir(s.configPathLocked())}
+	if s.cfg != nil {
+		for _, file := range []string{strings.TrimPrefix(s.cfg.SQLiteURL, "file:"), s.cfg.SSLKeyPath} {
+			if file != "" && !strings.HasPrefix(file, ":memory:") {
+				private = append(private, filepath.Dir(file))
+			}
+		}
+	}
+	for _, dir := range private {
+		if resolveDir(dir) == resolved {
+			return "", errors.New("invalid storage path")
+		}
+	}
+	return clean, nil
+}
+
+// resolveDir returns the absolute path of dir with symbolic links followed as far as it exists.
+func resolveDir(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	rest := ""
+	for p := abs; ; p = filepath.Dir(p) {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if p == filepath.Dir(p) {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+	}
+}
+
 func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request) {
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
@@ -435,7 +492,15 @@ func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request) {
 		// Verify one-time setup token when enabled (constant-time comparison)
 		if requireToken {
 			supplied := strings.TrimSpace(r.FormValue("setup_token"))
-			if subtle.ConstantTimeCompare([]byte(supplied), []byte(s.setupToken)) != 1 {
+			limit := authLimit{key: authRateKey("setup", s.clientIP(r), "*"), max: loginMaxAttempts, window: resetLockoutDuration, lockout: resetLockoutDuration}
+			if attempt := s.limiter().begin(time.Now(), limit); attempt.denied {
+				setRetryAfterHeader(w, attempt.retryAfter)
+				s.renderSetupError(w, dbConfigured, "Too many failed attempts. Try again in 1 hour.", http.StatusTooManyRequests)
+				return
+			}
+			if subtle.ConstantTimeCompare([]byte(supplied), []byte(s.setupToken)) == 1 {
+				s.limiter().reset(limit.key)
+			} else {
 				logger.Action("Rejected setup attempt from %s: invalid setup token", s.clientIP(r))
 				s.renderSetupError(w, dbConfigured, "Invalid setup token", http.StatusForbidden)
 				return
@@ -561,7 +626,7 @@ func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request) {
 		case "local", "":
 			storageType = "local"
 			var pathErr error
-			localPath, pathErr = validateSetupLocalPath(r.FormValue("local_path"))
+			localPath, pathErr = s.validateLocalDrivePath(r.FormValue("local_path"))
 			if pathErr != nil {
 				s.renderSetupError(w, dbConfigured, "Invalid storage path")
 				return
@@ -616,18 +681,18 @@ func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request) {
 			s.cfg.S3SkipSSLVerify = r.FormValue("s3_skip_ssl_verify") == "on"
 			s.cfg.S3UseSSL = (proto == "https")
 		}
+		if len(s.cfg.Drives) == 1 && s.cfg.Drives[0].ID == "default" {
+			// Loading the config created this drive from the defaults. It would win over the choice
+			// just made, and files would silently end up somewhere else.
+			s.cfg.Drives = nil
+		}
 		s.cfg.EnsureDrives()
 		if err := s.cfg.EnsureJWTKey(s.configPathLocked()); err != nil {
 			logger.Error("Failed to ensure JWT key during setup: %v", err)
 		} else if err := s.saveConfigLocked(); err != nil {
 			logger.Error("Failed to save config during setup: %v", err)
 		}
-		st, stErr := storage.NewProvider(r.Context(), s.cfg)
-		if stErr != nil {
-			logger.Error("Failed to initialize storage provider during setup: %v", stErr)
-		} else {
-			s.storage = st
-		}
+		s.initDrives(r.Context())
 		database := s.db
 		s.mu.Unlock()
 
@@ -672,8 +737,8 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 		s.renderTemplate(w, r, "login.html", map[string]interface{}{
 			"Title":   "Login",
 			"Config":  s.cfg,
-			"Error":   r.URL.Query().Get("error"),
-			"Success": r.URL.Query().Get("success"),
+			"Error":   noticeFrom(r, "error"),
+			"Success": noticeFrom(r, "success"),
 		})
 		return
 	}
@@ -692,35 +757,21 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		clientIP := s.clientIP(r)
 		lim := s.limiter()
-		userKey := authRateKey("login", clientIP, username)
-		accountKey := authRateKey("login-account", "", username)
-		ipKey := authRateKey("login-ip", clientIP, "*")
+		userLimit := authLimit{key: authRateKey("login", clientIP, username), max: loginMaxAttempts, window: loginWindow, lockout: loginWindow}
+		accountLimit := s.accountLimit(r, "login", username, loginMaxPerAccount, loginWindow)
+		ipLimit := authLimit{key: authRateKey("login-ip", clientIP, "*"), max: loginMaxAttempts * 2, window: loginWindow, lockout: loginWindow}
 
-		if blocked, retry := lim.check(userKey, now); blocked {
+		tooMany := func(retry time.Duration) {
 			setRetryAfterHeader(w, retry)
 			s.renderTemplate(w, r, "login.html", map[string]interface{}{
 				"Title":  "Login",
 				"Config": s.cfg,
 				"Error":  "Too many failed login attempts. Please try again later.",
 			}, http.StatusTooManyRequests)
-			return
 		}
-		if blocked, retry := lim.check(accountKey, now); blocked {
-			setRetryAfterHeader(w, retry)
-			s.renderTemplate(w, r, "login.html", map[string]interface{}{
-				"Title":  "Login",
-				"Config": s.cfg,
-				"Error":  "Too many failed login attempts. Please try again later.",
-			}, http.StatusTooManyRequests)
-			return
-		}
-		if blocked, retry := lim.check(ipKey, now); blocked {
-			setRetryAfterHeader(w, retry)
-			s.renderTemplate(w, r, "login.html", map[string]interface{}{
-				"Title":  "Login",
-				"Config": s.cfg,
-				"Error":  "Too many failed login attempts. Please try again later.",
-			}, http.StatusTooManyRequests)
+		attempt := lim.begin(now, userLimit, accountLimit, ipLimit)
+		if attempt.denied {
+			tooMany(attempt.retryAfter)
 			return
 		}
 
@@ -728,59 +779,18 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 		database := s.db
 		s.mu.RUnlock()
 		user, err := db.GetUserByUsername(r.Context(), database, username)
-		if err != nil {
-			// Run a dummy bcrypt comparison so response timing does not reveal whether the username exists.
-			_ = bcrypt.CompareHashAndPassword(getDummyPasswordHash(), []byte(password))
-			_, blockedUser, retryUser := lim.recordFailure(userKey, now, loginMaxAttempts, loginWindow, loginWindow)
-			_, blockedAccount, retryAccount := lim.recordFailure(accountKey, now, loginMaxAttempts*2, loginWindow, loginWindow)
-			_, blockedIP, retryIP := lim.recordFailure(ipKey, now, loginMaxAttempts*2, loginWindow, loginWindow)
-			if blockedUser || blockedAccount || blockedIP {
-				retry := retryUser
-				if retryAccount > retry {
-					retry = retryAccount
-				}
-				if retryIP > retry {
-					retry = retryIP
-				}
-				logger.Info("Rate limit lockout on /login for username '%s' from %s", username, clientIP)
-				setRetryAfterHeader(w, retry)
-				s.renderTemplate(w, r, "login.html", map[string]interface{}{
-					"Title":  "Login",
-					"Config": s.cfg,
-					"Error":  "Too many failed login attempts. Please try again later.",
-				}, http.StatusTooManyRequests)
-				return
-			}
-			logger.Action("Failed login attempt for username '%s' from %s (user not found)", username, clientIP)
-			s.renderTemplate(w, r, "login.html", map[string]interface{}{
-				"Title":  "Login",
-				"Config": s.cfg,
-				"Error":  "Invalid credentials",
-			})
-			return
+		// Unknown users are compared with a dummy hash, so timing does not reveal whether a name exists.
+		hash := getDummyPasswordHash()
+		if err == nil {
+			hash = []byte(user.PasswordHash)
 		}
-		if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
-			_, blockedUser, retryUser := lim.recordFailure(userKey, now, loginMaxAttempts, loginWindow, loginWindow)
-			_, blockedAccount, retryAccount := lim.recordFailure(accountKey, now, loginMaxAttempts*2, loginWindow, loginWindow)
-			_, blockedIP, retryIP := lim.recordFailure(ipKey, now, loginMaxAttempts*2, loginWindow, loginWindow)
-			if blockedUser || blockedAccount || blockedIP {
-				retry := retryUser
-				if retryAccount > retry {
-					retry = retryAccount
-				}
-				if retryIP > retry {
-					retry = retryIP
-				}
+		if matches := passwordMatches(r.Context(), hash, password); err != nil || !matches {
+			if attempt.locked {
 				logger.Info("Rate limit lockout on /login for username '%s' from %s", username, clientIP)
-				setRetryAfterHeader(w, retry)
-				s.renderTemplate(w, r, "login.html", map[string]interface{}{
-					"Title":  "Login",
-					"Config": s.cfg,
-					"Error":  "Too many failed login attempts. Please try again later.",
-				}, http.StatusTooManyRequests)
+				tooMany(attempt.retryAfter)
 				return
 			}
-			logger.Action("Failed login attempt for username '%s' from %s (invalid password)", username, clientIP)
+			logger.Action("Failed login attempt for username '%s' from %s", username, clientIP)
 			s.renderTemplate(w, r, "login.html", map[string]interface{}{
 				"Title":  "Login",
 				"Config": s.cfg,
@@ -789,9 +799,9 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		lim.reset(userKey)
-		lim.reset(accountKey)
-		lim.reset(ipKey)
+		lim.reset(userLimit.key)
+		lim.reset(accountLimit.key)
+		lim.refund(ipLimit)
 
 		// Generate recovery code on first login if not yet generated (e.g. for subusers)
 		if user.RecoveryCodeHash == "" {
@@ -803,29 +813,35 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if user.TOTPSecret != "" {
-			// Require 2FA with server-side expiry and attempt cap
-			sessionID := generateRandomSessionID()
-			s.login2FAStore.Store(sessionID, &twoFASession{
-				Username:  username,
-				ExpiresAt: now.Add(twoFASessionTTL),
-			})
-			http.SetCookie(w, &http.Cookie{
-				Name:     "2fa_session",
-				Value:    sessionID,
-				Path:     "/",
-				HttpOnly: true,
-				Secure:   s.cfg.SSL || s.cfg.ReverseProxy,
-				SameSite: http.SameSiteStrictMode,
-				MaxAge:   int(twoFASessionTTL.Seconds()),
-			})
+			s.start2FASession(w, user, now)
 			logger.Action("User '%s' authenticated with password, 2FA challenge required from %s", username, clientIP)
 			http.Redirect(w, r, "/login/2fa", http.StatusFound)
 			return
 		}
 		s.setJWTCookie(w, username)
+		s.rememberDevice(w, r, username)
 		logger.Action("User '%s' logged in successfully via password from %s", username, clientIP)
 		http.Redirect(w, r, "/", http.StatusFound)
 	}
+}
+
+// start2FASession issues the short-lived cookie for the second step of a login.
+func (s *Server) start2FASession(w http.ResponseWriter, user *db.User, now time.Time) {
+	sessionID := generateRandomSessionID()
+	s.login2FAStore.Store(sessionID, &twoFASession{
+		Username:       user.Username,
+		ExpiresAt:      now.Add(twoFASessionTTL),
+		SessionVersion: &user.SessionVersion,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "2fa_session",
+		Value:    sessionID,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.secureCookies(),
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(twoFASessionTTL.Seconds()),
+	})
 }
 
 func (s *Server) resetPasswordHandler(w http.ResponseWriter, r *http.Request) {
@@ -865,27 +881,20 @@ func (s *Server) resetPasswordHandler(w http.ResponseWriter, r *http.Request) {
 		clientIP := s.clientIP(r)
 		lim := s.limiter()
 		// Rate limit per-(IP, username) and per-IP so an attacker on one IP cannot lock out other users globally.
-		userKey := authRateKey("reset", clientIP, username)
-		ipKey := authRateKey("reset-ip", clientIP, "*")
-
-		if blocked, retry := lim.check(userKey, now); blocked {
-			logger.Info("Blocked password reset attempt for '%s' from %s (rate limit active)", username, clientIP)
+		userLimit := authLimit{key: authRateKey("reset", clientIP, username), max: resetMaxAttempts, window: resetLockoutDuration, lockout: resetLockoutDuration}
+		ipLimit := authLimit{key: authRateKey("reset-ip", clientIP, "*"), max: resetMaxAttempts, window: resetLockoutDuration, lockout: resetLockoutDuration}
+		tooMany := func(retry time.Duration) {
 			setRetryAfterHeader(w, retry)
 			s.renderTemplate(w, r, "reset_password.html", map[string]interface{}{
 				"Title":  "Reset Password",
 				"Config": s.cfg,
 				"Error":  "Too many failed attempts. Try again in 1 hour.",
 			}, http.StatusTooManyRequests)
-			return
 		}
-		if blocked, retry := lim.check(ipKey, now); blocked {
-			logger.Info("Blocked password reset attempt from %s (IP rate limit active)", clientIP)
-			setRetryAfterHeader(w, retry)
-			s.renderTemplate(w, r, "reset_password.html", map[string]interface{}{
-				"Title":  "Reset Password",
-				"Config": s.cfg,
-				"Error":  "Too many failed attempts. Try again in 1 hour.",
-			}, http.StatusTooManyRequests)
+		attempt := lim.begin(now, userLimit, ipLimit)
+		if attempt.denied {
+			logger.Info("Blocked password reset attempt for '%s' from %s (rate limit active)", username, clientIP)
+			tooMany(attempt.retryAfter)
 			return
 		}
 
@@ -894,36 +903,18 @@ func (s *Server) resetPasswordHandler(w http.ResponseWriter, r *http.Request) {
 		s.mu.RUnlock()
 
 		user, err := db.GetUserByUsername(r.Context(), database, username)
-		var invalidCreds bool
-		if username == "" || recoveryCode == "" || err != nil || user.RecoveryCodeHash == "" {
-			_ = bcrypt.CompareHashAndPassword(getDummyPasswordHash(), []byte(recoveryCode))
-			invalidCreds = true
-		} else if bcrypt.CompareHashAndPassword([]byte(user.RecoveryCodeHash), []byte(recoveryCode)) != nil {
-			invalidCreds = true
+		hash := getDummyPasswordHash()
+		known := err == nil && user.RecoveryCodeHash != ""
+		if known {
+			hash = []byte(user.RecoveryCodeHash)
 		}
-
-		if invalidCreds {
-			attempts, blockedUser, retryUser := lim.recordFailure(userKey, now, resetMaxAttempts, resetLockoutDuration, resetLockoutDuration)
-			ipAttempts, blockedIP, retryIP := lim.recordFailure(ipKey, now, resetMaxAttempts, resetLockoutDuration, resetLockoutDuration)
-			if ipAttempts > attempts {
-				attempts = ipAttempts
-			}
-
-			if blockedUser || blockedIP {
-				retry := retryUser
-				if retryIP > retry {
-					retry = retryIP
-				}
-				logger.Info("Failed password reset attempt for username '%s' from %s (rate limit reached: %d/%d, locked for 1h)", username, clientIP, attempts, resetMaxAttempts)
-				setRetryAfterHeader(w, retry)
-				s.renderTemplate(w, r, "reset_password.html", map[string]interface{}{
-					"Title":  "Reset Password",
-					"Config": s.cfg,
-					"Error":  "Too many failed attempts. Try again in 1 hour.",
-				}, http.StatusTooManyRequests)
+		if matches := passwordMatches(r.Context(), hash, recoveryCode); !known || recoveryCode == "" || !matches {
+			if attempt.locked {
+				logger.Info("Failed password reset attempt for username '%s' from %s (rate limit reached: %d/%d, locked for 1h)", username, clientIP, attempt.attempts, resetMaxAttempts)
+				tooMany(attempt.retryAfter)
 				return
 			}
-			logger.Action("Failed password reset attempt for username '%s' from %s (attempt %d/%d)", username, clientIP, attempts, resetMaxAttempts)
+			logger.Action("Failed password reset attempt for username '%s' from %s (attempt %d/%d)", username, clientIP, attempt.attempts, resetMaxAttempts)
 			s.renderTemplate(w, r, "reset_password.html", map[string]interface{}{
 				"Title":  "Reset Password",
 				"Config": s.cfg,
@@ -931,6 +922,9 @@ func (s *Server) resetPasswordHandler(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// The code was right: mistakes in the new password below do not count as attempts.
+		lim.refund(userLimit)
+		lim.refund(ipLimit)
 
 		if newPassword == "" {
 			s.renderTemplate(w, r, "reset_password.html", map[string]interface{}{
@@ -976,8 +970,7 @@ func (s *Server) resetPasswordHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		s.recoveryCodeStore.Store(username, newRecoveryCode)
-		lim.reset(userKey)
-		lim.reset(ipKey)
+		lim.reset(userLimit.key)
 
 		logger.Info("User '%s' successfully reset their password using recovery code from %s (recovery code rotated)", username, clientIP)
 		http.Redirect(w, r, "/login?success=Password+updated+successfully", http.StatusFound)
@@ -1013,25 +1006,39 @@ func (s *Server) load2FASession(sessionID string, now time.Time) (*twoFASession,
 	}
 }
 
-func (s *Server) record2FAFailure(sessionID string) (remaining int, exhausted bool) {
+// use2FAAttempt takes one of the session's attempts before a code is checked. last reports that it was
+// the final one, after which the session is gone.
+func (s *Server) use2FAAttempt(sessionID string) (ok, last bool) {
 	s.login2FAMu.Lock()
 	defer s.login2FAMu.Unlock()
 
-	raw, ok := s.login2FAStore.Load(sessionID)
-	if !ok {
-		return 0, true
+	raw, found := s.login2FAStore.Load(sessionID)
+	if !found {
+		return false, true
 	}
-	sess, ok := raw.(*twoFASession)
-	if !ok {
+	sess, isSession := raw.(*twoFASession)
+	if !isSession {
 		s.login2FAStore.Delete(sessionID)
-		return 0, true
+		return false, true
 	}
 	sess.Attempts++
 	if sess.Attempts >= twoFAMaxAttempts {
 		s.login2FAStore.Delete(sessionID)
-		return 0, true
+		return true, true
 	}
-	return twoFAMaxAttempts - sess.Attempts, false
+	return true, false
+}
+
+func (s *Server) clear2FACookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "2fa_session",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   s.secureCookies(),
+		SameSite: http.SameSiteStrictMode,
+	})
 }
 
 func (s *Server) login2FAHandler(w http.ResponseWriter, r *http.Request) {
@@ -1053,7 +1060,7 @@ func (s *Server) login2FAHandler(w http.ResponseWriter, r *http.Request) {
 	database := s.db
 	s.mu.RUnlock()
 	user, err := db.GetUserByUsername(r.Context(), database, username)
-	if err != nil || user.TOTPSecret == "" {
+	if err != nil || user.TOTPSecret == "" || (sess.SessionVersion != nil && *sess.SessionVersion != user.SessionVersion) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
@@ -1080,16 +1087,29 @@ func (s *Server) login2FAHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		clientIP := s.clientIP(r)
 		lim := s.limiter()
-		rateKey := authRateKey("2fa", clientIP, username)
-		if blocked, retry := lim.check(rateKey, now); blocked {
-			setRetryAfterHeader(w, retry)
+		renderError := func(msg string, status int) {
 			s.renderTemplate(w, r, "login_2fa.html", map[string]interface{}{
 				"Title":      "Two-Factor Authentication",
 				"Config":     s.cfg,
 				"User":       user,
 				"TargetUser": username,
-				"Error":      "Too many failed verification attempts. Please try again later.",
-			}, http.StatusTooManyRequests)
+				"Error":      msg,
+			}, status)
+		}
+		// Whoever gets here knows the password already, so the account limit is what stops guessing the
+		// code from many addresses.
+		userLimit := authLimit{key: authRateKey("2fa", clientIP, username), max: loginMaxAttempts, window: loginWindow, lockout: loginWindow}
+		accountLimit := s.accountLimit(r, "2fa", username, loginMaxAttempts, twoFAAccountWindow)
+		attempt := lim.begin(now, userLimit, accountLimit)
+		if attempt.denied {
+			setRetryAfterHeader(w, attempt.retryAfter)
+			renderError("Too many failed verification attempts. Please try again later.", http.StatusTooManyRequests)
+			return
+		}
+		allowed, last := s.use2FAAttempt(sessionID)
+		if !allowed {
+			s.clear2FACookie(w)
+			http.Redirect(w, r, "/login?error=Session+expired", http.StatusFound)
 			return
 		}
 
@@ -1104,63 +1124,29 @@ func (s *Server) login2FAHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if !valid {
-			_, exhausted := s.record2FAFailure(sessionID)
-			_, blocked, retry := lim.recordFailure(rateKey, now, loginMaxAttempts, loginWindow, loginWindow)
 			logger.Action("User '%s' failed 2FA verification from %s", username, clientIP)
-			if blocked {
+			if attempt.locked {
 				logger.Info("Rate limit lockout on /login/2fa for username '%s' from %s", username, clientIP)
-				setRetryAfterHeader(w, retry)
-				s.renderTemplate(w, r, "login_2fa.html", map[string]interface{}{
-					"Title":      "Two-Factor Authentication",
-					"Config":     s.cfg,
-					"User":       user,
-					"TargetUser": username,
-					"Error":      "Too many failed verification attempts. Please try again later.",
-				}, http.StatusTooManyRequests)
+				setRetryAfterHeader(w, attempt.retryAfter)
+				renderError("Too many failed verification attempts. Please try again later.", http.StatusTooManyRequests)
 				return
 			}
-			if exhausted {
+			if last {
 				logger.Info("2FA session exhausted after %d failed attempts for username '%s' from %s", twoFAMaxAttempts, username, clientIP)
-				s.mu.RLock()
-				secure := s.cfg != nil && (s.cfg.SSL || s.cfg.ReverseProxy)
-				s.mu.RUnlock()
-				http.SetCookie(w, &http.Cookie{
-					Name:     "2fa_session",
-					Value:    "",
-					Path:     "/",
-					MaxAge:   -1,
-					HttpOnly: true,
-					Secure:   secure,
-					SameSite: http.SameSiteStrictMode,
-				})
+				s.clear2FACookie(w)
 				http.Redirect(w, r, "/login?error=Too+many+failed+2FA+attempts", http.StatusFound)
 				return
 			}
-			s.renderTemplate(w, r, "login_2fa.html", map[string]interface{}{
-				"Title":      "Two-Factor Authentication",
-				"Config":     s.cfg,
-				"User":       user,
-				"TargetUser": username,
-				"Error":      "Invalid verification code",
-			})
+			renderError("Invalid verification code", http.StatusOK)
 			return
 		}
 
 		// Success
-		lim.reset(rateKey)
+		lim.reset(userLimit.key)
+		lim.reset(accountLimit.key)
 		s.login2FAStore.Delete(sessionID)
-		s.mu.RLock()
-		secure := s.cfg != nil && (s.cfg.SSL || s.cfg.ReverseProxy)
-		s.mu.RUnlock()
-		http.SetCookie(w, &http.Cookie{
-			Name:     "2fa_session",
-			Value:    "",
-			Path:     "/",
-			MaxAge:   -1,
-			HttpOnly: true,
-			Secure:   secure,
-			SameSite: http.SameSiteStrictMode,
-		})
+		s.clear2FACookie(w)
+		s.rememberDevice(w, r, username)
 		s.setJWTCookie(w, username)
 		logger.Action("User '%s' logged in successfully via 2FA TOTP from %s", username, clientIP)
 		http.Redirect(w, r, "/", http.StatusFound)
@@ -1268,7 +1254,7 @@ func updateUserPasskeyCredential(ctx context.Context, database *sql.DB, dbUser *
 	if err != nil {
 		return err
 	}
-	return db.UpdateUserAuthData(ctx, database, dbUser.Username, dbUser.TOTPSecret, string(credsJSON))
+	return db.UpdateWebAuthnData(ctx, database, dbUser.Username, string(credsJSON))
 }
 
 func (s *Server) webAuthnLoginFinish(w http.ResponseWriter, r *http.Request) {
@@ -1375,8 +1361,17 @@ func (s *Server) webAuthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if loggedInUser != nil {
 		loggedInUsername = loggedInUser.Username
 	}
-	s.setJWTCookie(w, loggedInUsername)
-	logger.Action("User '%s' logged in successfully via Passkey (WebAuthn) from %s", loggedInUsername, clientIP)
 	w.Header().Set("Content-Type", "application/json")
+	// Without a PIN or biometric check the passkey only proves possession of a device. That replaces the
+	// password, not the second factor of an account that has one.
+	if loggedInUser != nil && loggedInUser.TOTPSecret != "" && credential != nil && !credential.Flags.UserVerified {
+		s.start2FASession(w, loggedInUser, now)
+		logger.Action("User '%s' authenticated with an unverified passkey, 2FA challenge required from %s", loggedInUsername, clientIP)
+		w.Write([]byte(`{"status":"ok", "redirect":"/login/2fa"}`))
+		return
+	}
+	s.setJWTCookie(w, loggedInUsername)
+	s.rememberDevice(w, r, loggedInUsername)
+	logger.Action("User '%s' logged in successfully via Passkey (WebAuthn) from %s", loggedInUsername, clientIP)
 	w.Write([]byte(`{"status":"ok", "redirect":"/"}`))
 }

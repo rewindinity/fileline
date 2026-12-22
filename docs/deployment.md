@@ -89,10 +89,27 @@ WorkingDirectory=/var/lib/fileline
 ExecStart=/usr/local/bin/fileline -config /var/lib/fileline/data/config.json
 Restart=always
 RestartSec=5s
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fileline
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+`ProtectSystem=strict` makes everything outside `/var/lib/fileline` read-only. For a local drive or
+`chunks_dir` somewhere else, add its directory to `ReadWritePaths=` (`sudo systemctl edit fileline`).
+To listen on a port below 1024, add `AmbientCapabilities=CAP_NET_BIND_SERVICE`.
 
 ### 3. Enable and Start
 
@@ -202,4 +219,5 @@ SQLite database) and your upload storage before major updates.
 | S3 drives | your bucket's versioning or replication |
 
 `chunks/` holds unfinished uploads only and does not need a backup. Keep `data/config.json` secret:
-it contains the keys that sign sessions and encrypt 2FA secrets.
+it contains the keys that sign sessions and encrypt 2FA secrets and, with `encrypt_files`, your files.
+**Without `data_key`, encrypted files are lost**, so keep a copy of it apart from the file backups.

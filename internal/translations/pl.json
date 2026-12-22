@@ -399,5 +399,12 @@
   "HTTPS domain requires built-in SSL or a reverse proxy": "Domena HTTPS wymaga wbudowanego SSL lub reverse proxy",
   "This device already has a passkey registered for this account.": "To urządzenie ma już zarejestrowany passkey dla tego konta.",
   "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser.": "Niezgodność domeny passkey: domena publiczna w ustawieniach sieci musi odpowiadać adresowi w przeglądarce.",
-  "Passkey prompt was cancelled or timed out.": "Okno passkey zostało anulowane lub wygasło."
+  "Passkey prompt was cancelled or timed out.": "Okno passkey zostało anulowane lub wygasło.",
+  "Encryption at Rest": "Szyfrowanie zapisanych danych",
+  "Encrypt newly uploaded files": "Szyfruj nowo przesyłane pliki",
+  "Files are encrypted before they are written to a drive. Existing and imported files stay as they are. Back up the data key: without it, encrypted files cannot be recovered.": "Pliki są szyfrowane przed zapisaniem na dysku. Istniejące i zaimportowane pliki pozostają bez zmian. Zrób kopię zapasową klucza danych: bez niego zaszyfrowanych plików nie da się odzyskać.",
+  "Encryption needs a data key of at least 32 characters": "Szyfrowanie wymaga klucza danych o długości co najmniej 32 znaków",
+  "Incorrect current password or 2FA code": "Nieprawidłowe aktualne hasło lub kod 2FA",
+  "Too many failed attempts. Please try again later.": "Zbyt wiele nieudanych prób. Spróbuj ponownie później.",
+  "Invalid storage path": "Nieprawidłowa ścieżka magazynu"
 }

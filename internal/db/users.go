@@ -168,7 +168,7 @@ func GetUserByUsername(ctx context.Context, db *sql.DB, username string) (*User,
 }
 
 // UpdateUserAuthData updates a user's TOTP (encrypted at rest with AES-256-GCM) and WebAuthn data,
-// resets last_totp_step, and increments session_version when the TOTP secret changes.
+// and resets last_totp_step and increments session_version when the TOTP secret changes.
 func UpdateUserAuthData(ctx context.Context, db *sql.DB, username, totpSecret, webAuthnData string) error {
 	var currentStored sql.NullString
 	var currentPlain string
@@ -195,8 +195,15 @@ func UpdateUserAuthData(ctx context.Context, db *sql.DB, username, totpSecret, w
 		return err
 	}
 	_, err := db.ExecContext(ctx,
-		"UPDATE users SET totp_secret = $1, webauthn_data = $2, last_totp_step = 0 WHERE username = $3",
+		"UPDATE users SET totp_secret = $1, webauthn_data = $2 WHERE username = $3",
 		storedSecret, webAuthnData, username)
+	return err
+}
+
+// UpdateWebAuthnData stores a user's passkeys. It leaves the TOTP columns alone, so it can neither
+// restore a secret that was changed meanwhile nor make a used code valid again.
+func UpdateWebAuthnData(ctx context.Context, db *sql.DB, username, webAuthnData string) error {
+	_, err := db.ExecContext(ctx, "UPDATE users SET webauthn_data = $1 WHERE username = $2", webAuthnData, username)
 	return err
 }
 

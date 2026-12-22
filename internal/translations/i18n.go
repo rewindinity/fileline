@@ -87,6 +87,12 @@ func GetString(lang, key string) string {
 	return key
 }
 
+// Has reports whether key is a known UI string.
+func Has(key string) bool {
+	_, ok := Get("en")[key]
+	return ok
+}
+
 // LanguageNames maps language codes to their native names.
 var LanguageNames = map[string]string{
 	"en": "English",

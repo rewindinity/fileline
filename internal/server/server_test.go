@@ -75,7 +75,8 @@ func TestTOTPGenerateAndVerify(t *testing.T) {
 	}
 
 	// Create test user
-	err = db.CreateAdmin(context.Background(), database, "testuser", "hashedpw")
+	testHash, _ := bcrypt.GenerateFromPassword([]byte("TotpUserPass1!"), bcrypt.MinCost)
+	err = db.CreateAdmin(context.Background(), database, "testuser", string(testHash))
 	if err != nil {
 		t.Fatalf("failed to create user: %v", err)
 	}
@@ -128,7 +129,7 @@ func TestTOTPGenerateAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to generate valid totp code: %v", err)
 	}
-	validForm := strings.NewReader("code=" + validCode)
+	validForm := strings.NewReader("current_password=TotpUserPass1!&code=" + validCode)
 	validReq := httptest.NewRequest("POST", "/settings/2fa/verify", validForm).WithContext(ctx)
 	validReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	validRR := httptest.NewRecorder()
@@ -2053,7 +2054,7 @@ func TestChunkUploadBoundsAndQuotaEnforcement(t *testing.T) {
 		t.Fatalf("expected 400 when chunk bytes exceed declared TotalSize, got %d", overRR.Code)
 	}
 
-	// Now upload only 5 bytes (< 10 bytes declared) and try to complete -> rejected because actualSize (5) != TotalSize (10)
+	// Now upload only 5 bytes (< 10 bytes declared) -> the chunk is rejected, and completing without it as well
 	var shortBuf bytes.Buffer
 	mwShort := multipart.NewWriter(&shortBuf)
 	_ = mwShort.WriteField("upload_id", uploadID)
@@ -2066,8 +2067,8 @@ func TestChunkUploadBoundsAndQuotaEnforcement(t *testing.T) {
 	shortReq.Header.Set("Content-Type", mwShort.FormDataContentType())
 	shortRR := httptest.NewRecorder()
 	srv.chunkUploadHandler(shortRR, shortReq)
-	if shortRR.Code != http.StatusOK {
-		t.Fatalf("expected 200 for 5-byte chunk, got %d: %s", shortRR.Code, shortRR.Body.String())
+	if shortRR.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for a chunk shorter than declared, got %d: %s", shortRR.Code, shortRR.Body.String())
 	}
 
 	compBody, _ := json.Marshal(map[string]string{"upload_id": uploadID})
@@ -2075,7 +2076,7 @@ func TestChunkUploadBoundsAndQuotaEnforcement(t *testing.T) {
 	compRR := httptest.NewRecorder()
 	srv.chunkUploadCompleteHandler(compRR, compReq)
 	if compRR.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when assembled size (5) != declared TotalSize (10), got %d", compRR.Code)
+		t.Fatalf("expected 400 when completing without a valid chunk, got %d", compRR.Code)
 	}
 
 	// 3. Concurrent /api/upload/complete calls for the same session: exactly one succeeds
@@ -2501,7 +2502,7 @@ func TestSessionRevocation(t *testing.T) {
 	_ = json.Unmarshal(genRR.Body.Bytes(), &genRes)
 	code, _ := totp.GenerateCode(genRes.Secret, time.Now())
 
-	verReq := httptest.NewRequest("POST", "/settings/2fa/verify", strings.NewReader("code="+code))
+	verReq := httptest.NewRequest("POST", "/settings/2fa/verify", strings.NewReader("current_password=AdminPass789!&code="+code))
 	verReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	verReq.AddCookie(token3)
 	verRR := httptest.NewRecorder()
@@ -2894,7 +2895,7 @@ func TestCSRFCrossOriginProtectionAndCookieSecurity(t *testing.T) {
 		t.Errorf("wa_login_session cookie flags invalid: Secure=%v HttpOnly=%v SameSite=%v", waLoginCookie.Secure, waLoginCookie.HttpOnly, waLoginCookie.SameSite)
 	}
 
-	waRegReq := httptest.NewRequest("GET", "/webauthn/register/begin", nil).WithContext(ctxAdmin)
+	waRegReq := httptest.NewRequest("POST", "/webauthn/register/begin", strings.NewReader(`{"current_password":"AdminPass123!"}`)).WithContext(ctxAdmin)
 	waRegRR := httptest.NewRecorder()
 	srv.webAuthnRegisterBegin(waRegRR, waRegReq)
 	var waRegCookie *http.Cookie

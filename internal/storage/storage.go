@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -268,6 +269,51 @@ func writeAtFrom(ctx context.Context, f *os.File, offset int64, r io.Reader, max
 	}
 }
 
+const (
+	stagedPrefix   = ".tmp_upload_"
+	fallbackPrefix = ".tmp_fallback_"
+)
+
+// StaleCleaner is implemented by providers that can hold leftovers of interrupted uploads.
+type StaleCleaner interface {
+	RemoveStaleUploads(maxAge time.Duration) int
+}
+
+// RemoveStaleUploads deletes unfinished uploads that a crash or restart left behind.
+func (p *LocalProvider) RemoveStaleUploads(maxAge time.Duration) int {
+	return RemoveStaleFiles(p.basePath, maxAge, stagedPrefix)
+}
+
+// RemoveStaleFiles deletes regular files in dir that start with one of prefixes and were last written
+// more than maxAge ago. It returns how many were removed.
+func RemoveStaleFiles(dir string, maxAge time.Duration, prefixes ...string) int {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return 0
+	}
+	defer root.Close()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(e.Name(), p) }) {
+			continue
+		}
+		if fi, err := e.Info(); err != nil || time.Since(fi.ModTime()) < maxAge {
+			continue
+		}
+		if root.Remove(e.Name()) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// StaleChunkPrefixes are the names of temporary files in the chunk directory.
+func StaleChunkPrefixes() []string { return []string{fallbackPrefix, "spool_"} }
+
 func (p *LocalProvider) CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error) {
 	if err := validateLocalKey(uploadID); err != nil {
 		return nil, err
@@ -279,7 +325,7 @@ func (p *LocalProvider) CreateStaged(ctx context.Context, uploadID string, stora
 	if err != nil {
 		return nil, err
 	}
-	tempName := ".tmp_upload_" + uploadID
+	tempName := stagedPrefix + uploadID
 	f, err := root.OpenFile(tempName, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o640)
 	if err != nil {
 		root.Close()
@@ -417,7 +463,7 @@ func NewDiskFallbackStagedUpload(tempDir string, uploadID string, storageKey str
 	if err := os.MkdirAll(tempDir, 0o700); err != nil {
 		return nil, err
 	}
-	tempPath := filepath.Join(tempDir, ".tmp_fallback_"+uploadID)
+	tempPath := filepath.Join(tempDir, fallbackPrefix+uploadID)
 	f, err := os.OpenFile(tempPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err

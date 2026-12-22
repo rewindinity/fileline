@@ -1,12 +1,16 @@
 package db
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -129,4 +133,99 @@ func DecryptTOTPSecret(stored string) (string, error) {
 		return "", fmt.Errorf("failed to decrypt TOTP secret: %w", err)
 	}
 	return string(plaintext), nil
+}
+
+const (
+	fileKeyPrefix = "v1:"
+	fileKeyInfo   = "fileline file key encryption v1"
+)
+
+// HasStrongDataKey reports whether a data key was configured that is good enough to protect files:
+// 32 encoded bytes or a passphrase of at least 32 characters. The key file FileLine falls back to
+// without any configuration does not count, because losing it would lose every encrypted file.
+func HasStrongDataKey() bool {
+	raw := strings.TrimSpace(os.Getenv("FL_DATA_KEY"))
+	if raw == "" {
+		configuredDataKeyMu.RLock()
+		raw = configuredDataKey
+		configuredDataKeyMu.RUnlock()
+	}
+	return len(raw) >= 32
+}
+
+// fileKeyAEAD derives the key that protects per-file keys. It is separate from the TOTP key.
+func fileKeyAEAD() (cipher.AEAD, error) {
+	if !HasStrongDataKey() {
+		return nil, errors.New("file encryption needs a data key of at least 32 characters (data_key or FL_DATA_KEY)")
+	}
+	dataKey, err := resolveDataKey()
+	if err != nil {
+		return nil, err
+	}
+	kek, err := hkdf.Key(sha256.New, dataKey[:], nil, fileKeyInfo, 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(kek)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// NewFileKey generates the encryption key of a new file. Only wrapped may be stored: it is the key
+// encrypted with the data key and bound to storagePath.
+func NewFileKey(storagePath string) (key []byte, wrapped string, err error) {
+	aead, err := fileKeyAEAD()
+	if err != nil {
+		return nil, "", err
+	}
+	key = make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, "", err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, "", err
+	}
+	sealed := aead.Seal(nonce, nonce, key, []byte(storagePath))
+	return key, fileKeyPrefix + base64.RawStdEncoding.EncodeToString(sealed), nil
+}
+
+// UnwrapFileKey decrypts a key made by NewFileKey.
+func UnwrapFileKey(wrapped, storagePath string) ([]byte, error) {
+	encoded, ok := strings.CutPrefix(wrapped, fileKeyPrefix)
+	if !ok {
+		return nil, errors.New("unknown file key format")
+	}
+	sealed, err := base64.RawStdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("invalid file key encoding: %w", err)
+	}
+	aead, err := fileKeyAEAD()
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed) < aead.NonceSize() {
+		return nil, errors.New("file key too short")
+	}
+	key, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte(storagePath))
+	if err != nil {
+		return nil, errors.New("file key cannot be decrypted: data_key is not the one the file was encrypted with")
+	}
+	return key, nil
+}
+
+// CheckFileKeys verifies with the newest encrypted file that the configured data key is the right one.
+func CheckFileKeys(ctx context.Context, database *sql.DB) error {
+	var storagePath, wrapped string
+	err := database.QueryRowContext(ctx, "SELECT storage_path, enc_key FROM files WHERE enc_key <> '' ORDER BY id DESC LIMIT 1").Scan(&storagePath, &wrapped)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = UnwrapFileKey(wrapped, storagePath)
+	return err
 }

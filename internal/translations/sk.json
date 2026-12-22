@@ -399,5 +399,12 @@
   "HTTPS domain requires built-in SSL or a reverse proxy": "HTTPS domain requires built-in SSL or a reverse proxy",
   "This device already has a passkey registered for this account.": "This device already has a passkey registered for this account.",
   "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser.": "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser.",
-  "Passkey prompt was cancelled or timed out.": "Passkey prompt was cancelled or timed out."
+  "Passkey prompt was cancelled or timed out.": "Passkey prompt was cancelled or timed out.",
+  "Encryption at Rest": "Šifrovanie uložených dát",
+  "Encrypt newly uploaded files": "Šifrovať novo nahrané súbory",
+  "Files are encrypted before they are written to a drive. Existing and imported files stay as they are. Back up the data key: without it, encrypted files cannot be recovered.": "Súbory sa šifrujú pred zápisom na úložisko. Existujúce a importované súbory zostávajú bez zmeny. Zálohujte dátový kľúč: bez neho sa zašifrované súbory nedajú obnoviť.",
+  "Encryption needs a data key of at least 32 characters": "Šifrovanie vyžaduje dátový kľúč s dĺžkou aspoň 32 znakov",
+  "Incorrect current password or 2FA code": "Nesprávne aktuálne heslo alebo kód 2FA",
+  "Too many failed attempts. Please try again later.": "Príliš veľa neúspešných pokusov. Skúste to znova neskôr.",
+  "Invalid storage path": "Neplatná cesta k úložisku"
 }

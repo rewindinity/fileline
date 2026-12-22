@@ -385,7 +385,8 @@
             setUARow('statsUnknownVal', 'statsUnknownBar', data.unknown);
 
         } catch (err) {
-            loadingEl.innerHTML = `<p style="color: var(--error); margin: 1rem 0;">${err.message}</p>`;
+            loadingEl.innerHTML = '<p style="color: var(--error); margin: 1rem 0;"></p>';
+            loadingEl.firstChild.textContent = err.message;
         }
     }
 

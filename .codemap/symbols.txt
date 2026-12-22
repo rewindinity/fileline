@@ -19,41 +19,53 @@ internal/config/config.go:45 const S3ModeProxy | const S3ModeProxy = "proxy"
 internal/config/config.go:46 const S3ModeRedirectPublic | const S3ModeRedirectPublic = "redirect_public"
 internal/config/config.go:50 func NormalizeS3Mode | func NormalizeS3Mode(m string) string
 internal/config/config.go:58 struct Config | type Config struct { DBType string `json:"db_type"` SQLiteURL string `json:"sqlite_url"` PostgresURL string `json:"postgres_url"` PostgresTLS bool `json:"postgres_tls"` DBTLS bool…
-internal/config/config.go:106 func DefaultConfig | func DefaultConfig() Config
-internal/config/config.go:139 func Load | func Load(configPath string, envOnly bool) (*Config, error)
-internal/config/config.go:357 func IsValidJWTKey | func IsValidJWTKey(key string) bool
-internal/config/config.go:363 func GenerateJWTKey | func GenerateJWTKey() (string, error)
-internal/config/config.go:371 method Config.EnsureJWTKey | func (c *Config) EnsureJWTKey(configPath string) error
-internal/config/config.go:390 const MinDataKeyLength | const MinDataKeyLength = 32
-internal/config/config.go:393 func GenerateDataKey | func GenerateDataKey() (string, error)
-internal/config/config.go:402 method Config.EnsureDataKey | func (c *Config) EnsureDataKey(configPath string) error
-internal/config/config.go:421 method Config.Save | func (c *Config) Save(configPath string) error
-internal/config/config.go:468 method Config.EnsureDrives | func (c *Config) EnsureDrives()
-internal/config/config.go:570 struct DriveView | type DriveView struct { ID string `json:"id"` Name string `json:"name"` Type string `json:"type"` Enabled bool `json:"enabled"` IsDefault bool `json:"is_default"` LocalStoragePath…
-internal/config/config.go:590 struct ConfigView | type ConfigView struct { DBType string `json:"db_type"` SQLiteURL string `json:"sqlite_url"` PostgresTLS bool `json:"postgres_tls"` DBTLS bool `json:"db_tls"` Port int `json:"port…
-internal/config/config.go:630 method Config.SanitizedDrives | func (c *Config) SanitizedDrives() []DriveView
-internal/config/config.go:659 method Config.SanitizedView | func (c *Config) SanitizedView() ConfigView
-internal/config/config_test.go:9 func TestLoadConfig_Default test | func TestLoadConfig_Default(t *testing.T)
-internal/config/config_test.go:43 func TestLoadConfig_EnvOnly test | func TestLoadConfig_EnvOnly(t *testing.T)
-internal/config/config_test.go:63 func TestLoadConfig_File test | func TestLoadConfig_File(t *testing.T)
-internal/config/config_test.go:87 func TestLoadConfig_EnvOverride test | func TestLoadConfig_EnvOverride(t *testing.T)
-internal/config/config_test.go:128 func TestEnsureJWTKey_GeneratesAndPersists0600 test | func TestEnsureJWTKey_GeneratesAndPersists0600(t *testing.T)
-internal/config/config_test.go:181 func TestEnsureJWTKey_EnvOnlyRefusesWeakKey test | func TestEnsureJWTKey_EnvOnlyRefusesWeakKey(t *testing.T)
-internal/config/config_test.go:210 func TestEnsureDataKey_GeneratesAndPersists test | func TestEnsureDataKey_GeneratesAndPersists(t *testing.T)
-internal/config/config_test.go:236 func TestEnsureDrives_UnifiedPool test | func TestEnsureDrives_UnifiedPool(t *testing.T)
-internal/config/config_test.go:277 func TestPostgresTLS_ConfigDefaultsAndOverrides test | func TestPostgresTLS_ConfigDefaultsAndOverrides(t *testing.T)
-internal/db/crypto.go:17 const totpEncryptedPrefix | const totpEncryptedPrefix = "enc:v1:"
-internal/db/crypto.go:20 var configuredDataKeyMu | var configuredDataKeyMu sync.RWMutex
-internal/db/crypto.go:21 var configuredDataKey | var configuredDataKey string
-internal/db/crypto.go:22 var fallbackDataKeyOnce | var fallbackDataKeyOnce sync.Once
-internal/db/crypto.go:23 var fallbackDataKey | var fallbackDataKey [32]byte
-internal/db/crypto.go:27 func SetDataKey | func SetDataKey(k string)
-internal/db/crypto.go:33 func resolveDataKey | func resolveDataKey() ([32]byte, error)
-internal/db/crypto.go:74 func EncryptTOTPSecret | func EncryptTOTPSecret(plaintext string) (string, error)
-internal/db/crypto.go:100 func DecryptTOTPSecret | func DecryptTOTPSecret(stored string) (string, error)
-internal/db/db.go:20 func buildSQLiteDSN | func buildSQLiteDSN(rawURL string) string
-internal/db/db.go:50 func applyPostgresTLS | func applyPostgresTLS(rawURL string, useTLS bool) string
-internal/db/db.go:90 func InitDB | func InitDB(ctx context.Context, cfg *config.Config) (*sql.DB, error)
+internal/config/config.go:112 func DefaultConfig | func DefaultConfig() Config
+internal/config/config.go:145 func Load | func Load(configPath string, envOnly bool) (*Config, error)
+internal/config/config.go:378 func IsValidJWTKey | func IsValidJWTKey(key string) bool
+internal/config/config.go:384 func GenerateJWTKey | func GenerateJWTKey() (string, error)
+internal/config/config.go:392 method Config.EnsureJWTKey | func (c *Config) EnsureJWTKey(configPath string) error
+internal/config/config.go:411 const MinDataKeyLength | const MinDataKeyLength = 32
+internal/config/config.go:414 func GenerateDataKey | func GenerateDataKey() (string, error)
+internal/config/config.go:423 method Config.EnsureDataKey | func (c *Config) EnsureDataKey(configPath string) error
+internal/config/config.go:442 method Config.Save | func (c *Config) Save(configPath string) error
+internal/config/config.go:493 method Config.EnsureDrives | func (c *Config) EnsureDrives()
+internal/config/config.go:595 struct DriveView | type DriveView struct { ID string `json:"id"` Name string `json:"name"` Type string `json:"type"` Enabled bool `json:"enabled"` IsDefault bool `json:"is_default"` LocalStoragePath…
+internal/config/config.go:615 struct ConfigView | type ConfigView struct { DBType string `json:"db_type"` SQLiteURL string `json:"sqlite_url"` PostgresTLS bool `json:"postgres_tls"` DBTLS bool `json:"db_tls"` Port int `json:"port…
+internal/config/config.go:656 method Config.SanitizedDrives | func (c *Config) SanitizedDrives() []DriveView
+internal/config/config.go:685 method Config.SanitizedView | func (c *Config) SanitizedView() ConfigView
+internal/config/config_test.go:10 func TestLoadConfig_Default test | func TestLoadConfig_Default(t *testing.T)
+internal/config/config_test.go:44 func TestLoadConfig_EnvOnly test | func TestLoadConfig_EnvOnly(t *testing.T)
+internal/config/config_test.go:64 func TestLoadConfig_File test | func TestLoadConfig_File(t *testing.T)
+internal/config/config_test.go:88 func TestLoadConfig_EnvOverride test | func TestLoadConfig_EnvOverride(t *testing.T)
+internal/config/config_test.go:129 func TestEnsureJWTKey_GeneratesAndPersists0600 test | func TestEnsureJWTKey_GeneratesAndPersists0600(t *testing.T)
+internal/config/config_test.go:182 func TestEnsureJWTKey_EnvOnlyRefusesWeakKey test | func TestEnsureJWTKey_EnvOnlyRefusesWeakKey(t *testing.T)
+internal/config/config_test.go:211 func TestEnsureDataKey_GeneratesAndPersists test | func TestEnsureDataKey_GeneratesAndPersists(t *testing.T)
+internal/config/config_test.go:237 func TestEnsureDrives_UnifiedPool test | func TestEnsureDrives_UnifiedPool(t *testing.T)
+internal/config/config_test.go:278 func TestPostgresTLS_ConfigDefaultsAndOverrides test | func TestPostgresTLS_ConfigDefaultsAndOverrides(t *testing.T)
+internal/config/config_test.go:326 func TestDataKeyFromEnvironmentIsNotWrittenToFile test | func TestDataKeyFromEnvironmentIsNotWrittenToFile(t *testing.T)
+internal/config/config_test.go:357 func TestEncryptFilesEnvironmentVariable test | func TestEncryptFilesEnvironmentVariable(t *testing.T)
+internal/db/crypto.go:21 const totpEncryptedPrefix | const totpEncryptedPrefix = "enc:v1:"
+internal/db/crypto.go:24 var configuredDataKeyMu | var configuredDataKeyMu sync.RWMutex
+internal/db/crypto.go:25 var configuredDataKey | var configuredDataKey string
+internal/db/crypto.go:26 var fallbackDataKeyOnce | var fallbackDataKeyOnce sync.Once
+internal/db/crypto.go:27 var fallbackDataKey | var fallbackDataKey [32]byte
+internal/db/crypto.go:31 func SetDataKey | func SetDataKey(k string)
+internal/db/crypto.go:37 func resolveDataKey | func resolveDataKey() ([32]byte, error)
+internal/db/crypto.go:78 func EncryptTOTPSecret | func EncryptTOTPSecret(plaintext string) (string, error)
+internal/db/crypto.go:104 func DecryptTOTPSecret | func DecryptTOTPSecret(stored string) (string, error)
+internal/db/crypto.go:139 const fileKeyPrefix | const fileKeyPrefix = "v1:"
+internal/db/crypto.go:140 const fileKeyInfo | const fileKeyInfo = "fileline file key encryption v1"
+internal/db/crypto.go:146 func HasStrongDataKey | func HasStrongDataKey() bool
+internal/db/crypto.go:157 func fileKeyAEAD | func fileKeyAEAD() (cipher.AEAD, error)
+internal/db/crypto.go:178 func NewFileKey | func NewFileKey(storagePath string) (key []byte, wrapped string, err error)
+internal/db/crypto.go:196 func UnwrapFileKey | func UnwrapFileKey(wrapped, storagePath string) ([]byte, error)
+internal/db/crypto.go:220 func CheckFileKeys | func CheckFileKeys(ctx context.Context, database *sql.DB) error
+internal/db/db.go:22 func buildSQLiteDSN | func buildSQLiteDSN(rawURL string) string
+internal/db/db.go:52 func applyPostgresTLS | func applyPostgresTLS(rawURL string, useTLS bool) string
+internal/db/db.go:91 var sslModePattern | var sslModePattern = regexp.MustCompile(`sslmode=([A-Za-z-]+)`)
+internal/db/db.go:94 func requestedSSLMode | func requestedSSLMode(dsn string) string
+internal/db/db.go:104 func restrictSQLiteFile | func restrictSQLiteFile(sqliteURL string)
+internal/db/db.go:120 func InitDB | func InitDB(ctx context.Context, cfg *config.Config) (*sql.DB, error)
 internal/db/db_test.go:13 func TestInitDB_SQLite test | func TestInitDB_SQLite(t *testing.T)
 internal/db/db_test.go:29 func TestInitDB_Unsupported test | func TestInitDB_Unsupported(t *testing.T)
 internal/db/db_test.go:40 func TestFileStats test | func TestFileStats(t *testing.T)
@@ -76,34 +88,36 @@ internal/db/db_test.go:945 func TestSetDataKey test | func TestSetDataKey(t *tes
 internal/db/db_test.go:975 func TestApplyPostgresTLS test | func TestApplyPostgresTLS(t *testing.T)
 internal/db/db_test.go:1042 func TestGetAllStoragePaths test | func TestGetAllStoragePaths(t *testing.T)
 internal/db/db_test.go:1085 func TestMigrate_ReplacesOldReadIndex test | func TestMigrate_ReplacesOldReadIndex(t *testing.T)
+internal/db/filekeys_test.go:14 func TestFileKeyWrapping test | func TestFileKeyWrapping(t *testing.T)
+internal/db/filekeys_test.go:38 func TestMigrationAddsEncKeyToExistingDatabase test | func TestMigrationAddsEncKeyToExistingDatabase(t *testing.T)
 internal/db/files.go:14 struct File | type File struct { ID int OriginalName string CustomName string URLPath string Size int64 IsPrivate bool StorageType string StoragePath string UserID int UploadedAt time.Time Stat…
-internal/db/files.go:32 struct DeviceStat | type DeviceStat struct { Count int64 `json:"count"` Percentage float64 `json:"percentage"` }
-internal/db/files.go:38 struct FileStats | type FileStats struct { TotalReads int64 `json:"total_reads"` Reads24h int64 `json:"reads_24h"` LastReadAt *time.Time `json:"last_read_at"` Mobile DeviceStat `json:"mobile"` PC De…
-internal/db/files.go:50 func InsertFile | func InsertFile(ctx context.Context, db *sql.DB, f *File) error
-internal/db/files.go:57 func GetFileByURL | func GetFileByURL(ctx context.Context, db *sql.DB, urlPath string) (*File, error)
-internal/db/files.go:69 func GetAllFiles | func GetAllFiles(ctx context.Context, db *sql.DB, userID int) ([]*File, error)
-internal/db/files.go:112 struct FilePageOpts | type FilePageOpts struct { UserID int ExcludeUserID int CursorTS *time.Time CursorID int Limit int Search string }
-internal/db/files.go:122 struct FilePage | type FilePage struct { Files []*File NextCursor string HasNext bool }
-internal/db/files.go:128 func formatDBTimestamp | func formatDBTimestamp(t time.Time) string
-internal/db/files.go:137 func EncodeCursor | func EncodeCursor(uploadedAt time.Time, id int) string
-internal/db/files.go:143 func DecodeCursor | func DecodeCursor(s string) (time.Time, int, error)
-internal/db/files.go:173 func GetFilesPage | func GetFilesPage(ctx context.Context, database *sql.DB, opts FilePageOpts) (*FilePage, error)
-internal/db/files.go:251 func DeleteFile | func DeleteFile(ctx context.Context, db *sql.DB, id int) error
-internal/db/files.go:258 func GetFilesByUserID | func GetFilesByUserID(ctx context.Context, database *sql.DB, userID int) ([]*File, error)
-internal/db/files.go:277 func GetAllStoragePaths | func GetAllStoragePaths(ctx context.Context, database *sql.DB) (map[string]bool, error)
-internal/db/files.go:299 func GetFileByID | func GetFileByID(ctx context.Context, db *sql.DB, id int) (*File, error)
-internal/db/files.go:312 func UpdateFile | func UpdateFile(ctx context.Context, db *sql.DB, id int, customName, urlPath string, isPrivate bool, statsEnabled bool) error
-internal/db/files.go:319 func GetRecentFiles | func GetRecentFiles(ctx context.Context, db *sql.DB, limit, userID int) ([]*File, error)
-internal/db/files.go:328 func GetUserTotalStorage | func GetUserTotalStorage(ctx context.Context, database *sql.DB, userID int) (int64, error)
-internal/db/files.go:341 func GetAllUsersTotalStorage | func GetAllUsersTotalStorage(ctx context.Context, database *sql.DB) (map[int]int64, error)
-internal/db/files.go:364 struct ReadEvent | type ReadEvent struct { FileID int DeviceType string ReadAt time.Time }
-internal/db/files.go:371 func RecordFileRead | func RecordFileRead(ctx context.Context, database *sql.DB, fileID int, deviceType string) error
-internal/db/files.go:379 func RecordFileReadsBatch | func RecordFileReadsBatch(ctx context.Context, database *sql.DB, events []ReadEvent) error
-internal/db/files.go:410 func ResetFileStats | func ResetFileStats(ctx context.Context, database *sql.DB, fileID int) error
-internal/db/files.go:417 func GetFileStats | func GetFileStats(ctx context.Context, database *sql.DB, fileID int) (*FileStats, error)
-internal/db/files.go:475 var dbTimeLayouts | var dbTimeLayouts = [...]string{ "2006-01-02 15:04:05", time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05 +0000 UTC", "2…
-internal/db/files.go:489 func parseDBTimeString | func parseDBTimeString(s string) *time.Time
-internal/db/files.go:528 func parseDBTime | func parseDBTime(val interface{}) *time.Time
+internal/db/files.go:34 struct DeviceStat | type DeviceStat struct { Count int64 `json:"count"` Percentage float64 `json:"percentage"` }
+internal/db/files.go:40 struct FileStats | type FileStats struct { TotalReads int64 `json:"total_reads"` Reads24h int64 `json:"reads_24h"` LastReadAt *time.Time `json:"last_read_at"` Mobile DeviceStat `json:"mobile"` PC De…
+internal/db/files.go:52 func InsertFile | func InsertFile(ctx context.Context, db *sql.DB, f *File) error
+internal/db/files.go:59 func GetFileByURL | func GetFileByURL(ctx context.Context, db *sql.DB, urlPath string) (*File, error)
+internal/db/files.go:71 func GetAllFiles | func GetAllFiles(ctx context.Context, db *sql.DB, userID int) ([]*File, error)
+internal/db/files.go:114 struct FilePageOpts | type FilePageOpts struct { UserID int ExcludeUserID int CursorTS *time.Time CursorID int Limit int Search string }
+internal/db/files.go:124 struct FilePage | type FilePage struct { Files []*File NextCursor string HasNext bool }
+internal/db/files.go:130 func formatDBTimestamp | func formatDBTimestamp(t time.Time) string
+internal/db/files.go:139 func EncodeCursor | func EncodeCursor(uploadedAt time.Time, id int) string
+internal/db/files.go:145 func DecodeCursor | func DecodeCursor(s string) (time.Time, int, error)
+internal/db/files.go:175 func GetFilesPage | func GetFilesPage(ctx context.Context, database *sql.DB, opts FilePageOpts) (*FilePage, error)
+internal/db/files.go:253 func DeleteFile | func DeleteFile(ctx context.Context, db *sql.DB, id int) error
+internal/db/files.go:260 func GetFilesByUserID | func GetFilesByUserID(ctx context.Context, database *sql.DB, userID int) ([]*File, error)
+internal/db/files.go:279 func GetAllStoragePaths | func GetAllStoragePaths(ctx context.Context, database *sql.DB) (map[string]bool, error)
+internal/db/files.go:301 func GetFileByID | func GetFileByID(ctx context.Context, db *sql.DB, id int) (*File, error)
+internal/db/files.go:314 func UpdateFile | func UpdateFile(ctx context.Context, db *sql.DB, id int, customName, urlPath string, isPrivate bool, statsEnabled bool) error
+internal/db/files.go:321 func GetRecentFiles | func GetRecentFiles(ctx context.Context, db *sql.DB, limit, userID int) ([]*File, error)
+internal/db/files.go:330 func GetUserTotalStorage | func GetUserTotalStorage(ctx context.Context, database *sql.DB, userID int) (int64, error)
+internal/db/files.go:343 func GetAllUsersTotalStorage | func GetAllUsersTotalStorage(ctx context.Context, database *sql.DB) (map[int]int64, error)
+internal/db/files.go:366 struct ReadEvent | type ReadEvent struct { FileID int DeviceType string ReadAt time.Time }
+internal/db/files.go:373 func RecordFileRead | func RecordFileRead(ctx context.Context, database *sql.DB, fileID int, deviceType string) error
+internal/db/files.go:381 func RecordFileReadsBatch | func RecordFileReadsBatch(ctx context.Context, database *sql.DB, events []ReadEvent) error
+internal/db/files.go:412 func ResetFileStats | func ResetFileStats(ctx context.Context, database *sql.DB, fileID int) error
+internal/db/files.go:419 func GetFileStats | func GetFileStats(ctx context.Context, database *sql.DB, fileID int) (*FileStats, error)
+internal/db/files.go:477 var dbTimeLayouts | var dbTimeLayouts = [...]string{ "2006-01-02 15:04:05", time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05 +0000 UTC", "2…
+internal/db/files.go:491 func parseDBTimeString | func parseDBTimeString(s string) *time.Time
+internal/db/files.go:530 func parseDBTime | func parseDBTime(val interface{}) *time.Time
 internal/db/migrations.go:10 func Migrate | func Migrate(ctx context.Context, db *sql.DB, dbType string) error
 internal/db/stmtcache.go:11 struct stmtCache | type stmtCache struct { mu sync.RWMutex stmts map[string]*sql.Stmt }
 internal/db/stmtcache.go:18 var stmtCaches | var stmtCaches sync.Map
@@ -121,19 +135,20 @@ internal/db/users.go:96 var ErrAdminAlreadyExists | var ErrAdminAlreadyExists = 
 internal/db/users.go:99 func CreateAdmin | func CreateAdmin(ctx context.Context, db *sql.DB, username, passwordHash string) error
 internal/db/users.go:123 func GetUserByUsername | func GetUserByUsername(ctx context.Context, db *sql.DB, username string) (*User, error)
 internal/db/users.go:172 func UpdateUserAuthData | func UpdateUserAuthData(ctx context.Context, db *sql.DB, username, totpSecret, webAuthnData string) error
-internal/db/users.go:204 func TryConsumeTOTPStep | func TryConsumeTOTPStep(ctx context.Context, db *sql.DB, username string, step int64) (bool, error)
-internal/db/users.go:217 func UpdatePassword | func UpdatePassword(ctx context.Context, db *sql.DB, username, passwordHash string) error
-internal/db/users.go:223 func ResetPasswordWithRecoveryRotation | func ResetPasswordWithRecoveryRotation(ctx context.Context, db *sql.DB, username, passwordHash, newRecoveryCodeHash string) error
-internal/db/users.go:240 func IncrementSessionVersion | func IncrementSessionVersion(ctx context.Context, db *sql.DB, username string) error
-internal/db/users.go:246 func UpdateRecoveryCode | func UpdateRecoveryCode(ctx context.Context, db *sql.DB, username, recoveryCodeHash string) error
-internal/db/users.go:252 func GetUserByID | func GetUserByID(ctx context.Context, db *sql.DB, id int) (*User, error)
-internal/db/users.go:294 func GetAllUsers | func GetAllUsers(ctx context.Context, database *sql.DB) ([]*User, error)
-internal/db/users.go:316 func CreateSubuser | func CreateSubuser(ctx context.Context, database *sql.DB, username, passwordHash string, quotaMB int) error
-internal/db/users.go:322 func UpdateUserQuota | func UpdateUserQuota(ctx context.Context, db *sql.DB, username string, quotaMB int) error
-internal/db/users.go:328 func DeleteUser | func DeleteUser(ctx context.Context, database *sql.DB, username string) error
-internal/db/users.go:359 func UpdateUserTheme | func UpdateUserTheme(ctx context.Context, db *sql.DB, username, theme, accent string) error
-internal/db/users.go:365 func UpdateUserLanguage | func UpdateUserLanguage(ctx context.Context, db *sql.DB, username, language string) error
-internal/db/users.go:371 func UpdateUserEmbedConfig | func UpdateUserEmbedConfig(ctx context.Context, db *sql.DB, username string, cfg EmbedConfig) error
+internal/db/users.go:205 func UpdateWebAuthnData | func UpdateWebAuthnData(ctx context.Context, db *sql.DB, username, webAuthnData string) error
+internal/db/users.go:211 func TryConsumeTOTPStep | func TryConsumeTOTPStep(ctx context.Context, db *sql.DB, username string, step int64) (bool, error)
+internal/db/users.go:224 func UpdatePassword | func UpdatePassword(ctx context.Context, db *sql.DB, username, passwordHash string) error
+internal/db/users.go:230 func ResetPasswordWithRecoveryRotation | func ResetPasswordWithRecoveryRotation(ctx context.Context, db *sql.DB, username, passwordHash, newRecoveryCodeHash string) error
+internal/db/users.go:247 func IncrementSessionVersion | func IncrementSessionVersion(ctx context.Context, db *sql.DB, username string) error
+internal/db/users.go:253 func UpdateRecoveryCode | func UpdateRecoveryCode(ctx context.Context, db *sql.DB, username, recoveryCodeHash string) error
+internal/db/users.go:259 func GetUserByID | func GetUserByID(ctx context.Context, db *sql.DB, id int) (*User, error)
+internal/db/users.go:301 func GetAllUsers | func GetAllUsers(ctx context.Context, database *sql.DB) ([]*User, error)
+internal/db/users.go:323 func CreateSubuser | func CreateSubuser(ctx context.Context, database *sql.DB, username, passwordHash string, quotaMB int) error
+internal/db/users.go:329 func UpdateUserQuota | func UpdateUserQuota(ctx context.Context, db *sql.DB, username string, quotaMB int) error
+internal/db/users.go:335 func DeleteUser | func DeleteUser(ctx context.Context, database *sql.DB, username string) error
+internal/db/users.go:366 func UpdateUserTheme | func UpdateUserTheme(ctx context.Context, db *sql.DB, username, theme, accent string) error
+internal/db/users.go:372 func UpdateUserLanguage | func UpdateUserLanguage(ctx context.Context, db *sql.DB, username, language string) error
+internal/db/users.go:378 func UpdateUserEmbedConfig | func UpdateUserEmbedConfig(ctx context.Context, db *sql.DB, username string, cfg EmbedConfig) error
 internal/logger/logger.go:16 var mu | var mu sync.RWMutex
 internal/logger/logger.go:17 var debug | var debug atomic.Bool
 internal/logger/logger.go:18 var stdOut | var stdOut io.Writer = os.Stdout
@@ -157,72 +172,98 @@ internal/logger/logger_test.go:11 func TestSetDebug test | func TestSetDebug(t *
 internal/logger/logger_test.go:23 func TestFormatBytes test | func TestFormatBytes(t *testing.T)
 internal/logger/logger_test.go:41 func TestLoggerOutputs test | func TestLoggerOutputs(t *testing.T)
 internal/logger/logger_test.go:96 func TestLogInjectionPrevention test | func TestLogInjectionPrevention(t *testing.T)
-internal/server/auth.go:33 func generateRandomSessionID | func generateRandomSessionID() string
-internal/server/auth.go:42 func generateRecoveryCode | func generateRecoveryCode() (string, string, error)
-internal/server/auth.go:56 const jwtIssuer | const jwtIssuer = "fileline"
-internal/server/auth.go:58 struct sessionClaims | type sessionClaims struct { Username string `json:"username"` Ver *int `json:"ver,omitempty"` jwt.RegisteredClaims }
-internal/server/auth.go:66 method Server.parseSessionClaims | func (s *Server) parseSessionClaims(tokenStr string) (*sessionClaims, bool)
-internal/server/auth.go:108 method Server.parseJWTUsername | func (s *Server) parseJWTUsername(tokenStr string) (string, bool)
-internal/server/auth.go:132 struct userCtxKey | type userCtxKey struct{}
-internal/server/auth.go:133 struct authHolderCtxKey | type authHolderCtxKey struct{}
-internal/server/auth.go:137 struct requestAuthHolder | type requestAuthHolder struct { username string checked bool }
-internal/server/auth.go:142 func withUser | func withUser(ctx context.Context, u *db.User) context.Context
-internal/server/auth.go:155 func userFrom | func userFrom(ctx context.Context) (*db.User, bool)
-internal/server/auth.go:163 func usernameFrom | func usernameFrom(ctx context.Context) (string, bool)
-internal/server/auth.go:177 method Server.currentUser | func (s *Server) currentUser(r *http.Request) (*db.User, error)
-internal/server/auth.go:210 method Server.parseSession | func (s *Server) parseSession(r *http.Request) (*db.User, bool)
-internal/server/auth.go:253 method Server.requireAuth | func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc
-internal/server/auth.go:275 method Server.setJWTCookie | func (s *Server) setJWTCookie(w http.ResponseWriter, username string)
-internal/server/auth.go:303 method Server.writeSessionCookie | func (s *Server) writeSessionCookie(w http.ResponseWriter, username string, sessionVersion int, key string, secure bool)
-internal/server/auth.go:332 func containsParentSegment | func containsParentSegment(raw string) bool
-internal/server/auth.go:337 func isDisallowedSystemPath | func isDisallowedSystemPath(clean string) bool
-internal/server/auth.go:354 func validateSetupSQLitePath | func validateSetupSQLitePath(raw string) (string, error)
-internal/server/auth.go:376 func validateSetupLocalPath | func validateSetupLocalPath(raw string) (string, error)
-internal/server/auth.go:391 method Server.setupHandler | func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request)
-internal/server/auth.go:660 method Server.loginHandler | func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request)
-internal/server/auth.go:831 method Server.resetPasswordHandler | func (s *Server) resetPasswordHandler(w http.ResponseWriter, r *http.Request)
-internal/server/auth.go:988 method Server.load2FASession | func (s *Server) load2FASession(sessionID string, now time.Time) (*twoFASession, bool)
-internal/server/auth.go:1016 method Server.record2FAFailure | func (s *Server) record2FAFailure(sessionID string) (remaining int, exhausted bool)
-internal/server/auth.go:1037 method Server.login2FAHandler | func (s *Server) login2FAHandler(w http.ResponseWriter, r *http.Request)
-internal/server/auth.go:1170 method Server.logoutHandler | func (s *Server) logoutHandler(w http.ResponseWriter, r *http.Request)
-internal/server/auth.go:1205 method Server.webAuthnLoginBegin | func (s *Server) webAuthnLoginBegin(w http.ResponseWriter, r *http.Request)
-internal/server/auth.go:1246 func updateUserPasskeyCredential | func updateUserPasskeyCredential(ctx context.Context, database *sql.DB, dbUser *db.User, cred *webauthn.Credential) error
-internal/server/auth.go:1274 method Server.webAuthnLoginFinish | func (s *Server) webAuthnLoginFinish(w http.ResponseWriter, r *http.Request)
+internal/server/auth.go:32 func generateRandomSessionID | func generateRandomSessionID() string
+internal/server/auth.go:41 func generateRecoveryCode | func generateRecoveryCode() (string, string, error)
+internal/server/auth.go:55 const jwtIssuer | const jwtIssuer = "fileline"
+internal/server/auth.go:57 struct sessionClaims | type sessionClaims struct { Username string `json:"username"` Ver *int `json:"ver,omitempty"` // UID ties the session to one account: a new user with the name of a deleted one is …
+internal/server/auth.go:67 method sessionClaims.belongTo | func (c *sessionClaims) belongTo(user *db.User) bool
+internal/server/auth.go:77 method Server.parseSessionClaims | func (s *Server) parseSessionClaims(tokenStr string) (*sessionClaims, bool)
+internal/server/auth.go:119 method Server.parseJWTUsername | func (s *Server) parseJWTUsername(tokenStr string) (string, bool)
+internal/server/auth.go:139 struct userCtxKey | type userCtxKey struct{}
+internal/server/auth.go:140 struct authHolderCtxKey | type authHolderCtxKey struct{}
+internal/server/auth.go:144 struct requestAuthHolder | type requestAuthHolder struct { username string checked bool }
+internal/server/auth.go:149 func withUser | func withUser(ctx context.Context, u *db.User) context.Context
+internal/server/auth.go:162 func userFrom | func userFrom(ctx context.Context) (*db.User, bool)
+internal/server/auth.go:170 func usernameFrom | func usernameFrom(ctx context.Context) (string, bool)
+internal/server/auth.go:184 method Server.currentUser | func (s *Server) currentUser(r *http.Request) (*db.User, error)
+internal/server/auth.go:217 method Server.parseSession | func (s *Server) parseSession(r *http.Request) (*db.User, bool)
+internal/server/auth.go:256 method Server.requireAuth | func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc
+internal/server/auth.go:278 method Server.setJWTCookie | func (s *Server) setJWTCookie(w http.ResponseWriter, username string)
+internal/server/auth.go:307 method Server.writeSessionCookie | func (s *Server) writeSessionCookie(w http.ResponseWriter, username string, uid *int, sessionVersion int, key string, secure bool)
+internal/server/auth.go:337 func containsParentSegment | func containsParentSegment(raw string) bool
+internal/server/auth.go:342 func isDisallowedSystemPath | func isDisallowedSystemPath(clean string) bool
+internal/server/auth.go:359 func validateSetupSQLitePath | func validateSetupSQLitePath(raw string) (string, error)
+internal/server/auth.go:381 func validateSetupLocalPath | func validateSetupLocalPath(raw string) (string, error)
+internal/server/auth.go:396 method Server.validateLocalDrivePath | func (s *Server) validateLocalDrivePath(raw string) (string, error)
+internal/server/auth.go:405 method Server.validateLocalDrivePathLocked | func (s *Server) validateLocalDrivePathLocked(raw string) (string, error)
+internal/server/auth.go:431 func resolveDir | func resolveDir(dir string) string
+internal/server/auth.go:448 method Server.setupHandler | func (s *Server) setupHandler(w http.ResponseWriter, r *http.Request)
+internal/server/auth.go:725 method Server.loginHandler | func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request)
+internal/server/auth.go:829 method Server.start2FASession | func (s *Server) start2FASession(w http.ResponseWriter, user *db.User, now time.Time)
+internal/server/auth.go:847 method Server.resetPasswordHandler | func (s *Server) resetPasswordHandler(w http.ResponseWriter, r *http.Request)
+internal/server/auth.go:981 method Server.load2FASession | func (s *Server) load2FASession(sessionID string, now time.Time) (*twoFASession, bool)
+internal/server/auth.go:1011 method Server.use2FAAttempt | func (s *Server) use2FAAttempt(sessionID string) (ok, last bool)
+internal/server/auth.go:1032 method Server.clear2FACookie | func (s *Server) clear2FACookie(w http.ResponseWriter)
+internal/server/auth.go:1044 method Server.login2FAHandler | func (s *Server) login2FAHandler(w http.ResponseWriter, r *http.Request)
+internal/server/auth.go:1156 method Server.logoutHandler | func (s *Server) logoutHandler(w http.ResponseWriter, r *http.Request)
+internal/server/auth.go:1191 method Server.webAuthnLoginBegin | func (s *Server) webAuthnLoginBegin(w http.ResponseWriter, r *http.Request)
+internal/server/auth.go:1232 func updateUserPasskeyCredential | func updateUserPasskeyCredential(ctx context.Context, database *sql.DB, dbUser *db.User, cred *webauthn.Credential) error
+internal/server/auth.go:1260 method Server.webAuthnLoginFinish | func (s *Server) webAuthnLoginFinish(w http.ResponseWriter, r *http.Request)
+internal/server/encryption.go:21 const staleUploadAge | const staleUploadAge = 24 * time.Hour
+internal/server/encryption.go:23 method Server.encryptionEnabled | func (s *Server) encryptionEnabled() bool
+internal/server/encryption.go:31 func newFileEncryption | func newFileEncryption(storageKey string) (*storage.FileCipher, string, error)
+internal/server/encryption.go:41 func openEncryptedFile | func openEncryptedFile(ctx context.Context, st storage.Provider, f *db.File) (io.ReadSeekCloser, error)
+internal/server/encryption.go:54 struct spoolFile | type spoolFile struct{ *os.File }
+internal/server/encryption.go:56 func newSpoolFile | func newSpoolFile() (*spoolFile, error)
+internal/server/encryption.go:68 method spoolFile.discard | func (f *spoolFile) discard()
+internal/server/encryption.go:73 var errNoUploadFile | var errNoUploadFile = errors.New("no file in upload form")
+internal/server/encryption.go:77 struct encryptedForm | type encryptedForm struct { spool *spoolFile fileName string size int64 // of the plaintext }
+internal/server/encryption.go:85 func parseEncryptedForm | func parseEncryptedForm(r *http.Request, c *storage.FileCipher) (*encryptedForm, error)
+internal/server/encryption.go:138 struct countingReader | type countingReader struct { r io.Reader n int64 }
+internal/server/encryption.go:143 method countingReader.Read | func (c *countingReader) Read(p []byte) (int, error)
+internal/server/encryption.go:151 method Server.removeStaleUploads | func (s *Server) removeStaleUploads()
+internal/server/encryption.go:171 func spoolChunk | func spoolChunk(ctx context.Context, part io.Reader) (io.Reader, func(), error)
+internal/server/encryption.go:198 struct spoolProvider | type spoolProvider struct{ f *spoolFile }
+internal/server/encryption.go:200 method spoolProvider.Open | func (p spoolProvider) Open(context.Context, string) (io.ReadSeekCloser, error)
+internal/server/encryption.go:201 method spoolProvider.Get | func (p spoolProvider) Get(context.Context, string) (io.ReadCloser, error)
+internal/server/encryption.go:202 method spoolProvider.Save | func (p spoolProvider) Save(context.Context, string, io.Reader) error
+internal/server/encryption.go:203 method spoolProvider.Delete | func (p spoolProvider) Delete(context.Context, string) error
 internal/server/filenames.go:16 const maxFileNameBytes | const maxFileNameBytes = 255
 internal/server/filenames.go:18 var errInvalidFileName | var errInvalidFileName = errors.New("invalid file name")
-internal/server/filenames.go:21 func sanitizeFileName | func sanitizeFileName(name string) (string, error)
-internal/server/filenames.go:41 func newStorageKey | func newStorageKey() string
-internal/server/filenames.go:46 func newUploadID | func newUploadID() string
-internal/server/filenames.go:51 func isValidUploadID | func isValidUploadID(id string) bool
-internal/server/filenames.go:65 var customChunkDirMu | var customChunkDirMu sync.RWMutex
-internal/server/filenames.go:66 var customChunkDir | var customChunkDir string
-internal/server/filenames.go:70 func SetChunkBaseDir | func SetChunkBaseDir(dir string)
-internal/server/filenames.go:77 func chunkBaseDir | func chunkBaseDir() string
-internal/server/filenames.go:91 func openChunkBaseRoot | func openChunkBaseRoot() (*os.Root, error)
-internal/server/filenames.go:100 func removeChunkUploadDir | func removeChunkUploadDir(uploadID string) error
+internal/server/filenames.go:22 func cleanDisplayText | func cleanDisplayText(s string) string
+internal/server/filenames.go:32 func sanitizeFileName | func sanitizeFileName(name string) (string, error)
+internal/server/filenames.go:46 func newStorageKey | func newStorageKey() string
+internal/server/filenames.go:51 func newUploadID | func newUploadID() string
+internal/server/filenames.go:56 func isValidUploadID | func isValidUploadID(id string) bool
+internal/server/filenames.go:70 var customChunkDirMu | var customChunkDirMu sync.RWMutex
+internal/server/filenames.go:71 var customChunkDir | var customChunkDir string
+internal/server/filenames.go:75 func SetChunkBaseDir | func SetChunkBaseDir(dir string)
+internal/server/filenames.go:82 func chunkBaseDir | func chunkBaseDir() string
+internal/server/filenames.go:96 func openChunkBaseRoot | func openChunkBaseRoot() (*os.Root, error)
+internal/server/filenames.go:105 func removeChunkUploadDir | func removeChunkUploadDir(uploadID string) error
 internal/server/filenames_test.go:9 func TestChunkBaseDir_Defaults test | func TestChunkBaseDir_Defaults(t *testing.T)
 internal/server/filenames_test.go:26 func TestChunkBaseDir_FLChunksDirOverride test | func TestChunkBaseDir_FLChunksDirOverride(t *testing.T)
 internal/server/filenames_test.go:38 func TestChunkBaseDir_TMPDIROverride test | func TestChunkBaseDir_TMPDIROverride(t *testing.T)
 internal/server/filenames_test.go:56 func TestIsValidLogoMagicBytes_SVGSecurity test | func TestIsValidLogoMagicBytes_SVGSecurity(t *testing.T)
-internal/server/files.go:24 func classifyUserAgent | func classifyUserAgent(uaStr string) string
-internal/server/files.go:42 func isSocialMediaBot | func isSocialMediaBot(uaStr string) bool
-internal/server/files.go:71 func detectMediaInfo | func detectMediaInfo(filename string) (string, string)
-internal/server/files.go:135 func isSafeInlineMIME | func isSafeInlineMIME(mimeType string) bool
-internal/server/files.go:153 func formatContentDisposition | func formatContentDisposition(disposition, filename string) string
-internal/server/files.go:163 func resolveEmbedColor | func resolveEmbedColor(owner *db.User, cfg *config.Config) string
-internal/server/files.go:182 func sanitizeRequestHost | func sanitizeRequestHost(raw string) string
-internal/server/files.go:196 func requestBaseURL | func requestBaseURL(r *http.Request, cfg *config.Config) string
-internal/server/files.go:232 func buildEmbedStrings | func buildEmbedStrings(f *db.File, owner *db.User, mediaType string) (displayName, siteName, ogSiteName, embedTitle, embedDesc string)
-internal/server/files.go:284 method Server.oembedHandler | func (s *Server) oembedHandler(w http.ResponseWriter, r *http.Request)
-internal/server/files.go:336 func fileCacheControl | func fileCacheControl(f *db.File) string
-internal/server/files.go:343 func fileETag | func fileETag(f *db.File) string
-internal/server/files.go:350 func isNotModified | func isNotModified(r *http.Request, etag string, lastModified time.Time) bool
-internal/server/files.go:371 const presignedURLTTL | const presignedURLTTL = time.Hour
-internal/server/files.go:373 method Server.serveFileHandler | func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request)
-internal/server/files.go:662 method Server.filesHandler | func (s *Server) filesHandler(w http.ResponseWriter, r *http.Request)
-internal/server/files.go:784 method Server.editFileHandler | func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request)
-internal/server/files.go:922 method Server.deleteHandler | func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request)
-internal/server/files.go:972 method Server.fileStatsAPIHandler | func (s *Server) fileStatsAPIHandler(w http.ResponseWriter, r *http.Request)
+internal/server/files.go:26 func classifyUserAgent | func classifyUserAgent(uaStr string) string
+internal/server/files.go:44 func isSocialMediaBot | func isSocialMediaBot(uaStr string) bool
+internal/server/files.go:73 func detectMediaInfo | func detectMediaInfo(filename string) (string, string)
+internal/server/files.go:137 func isSafeInlineMIME | func isSafeInlineMIME(mimeType string) bool
+internal/server/files.go:155 func formatContentDisposition | func formatContentDisposition(disposition, filename string) string
+internal/server/files.go:165 func resolveEmbedColor | func resolveEmbedColor(owner *db.User, cfg *config.Config) string
+internal/server/files.go:184 func sanitizeRequestHost | func sanitizeRequestHost(raw string) string
+internal/server/files.go:198 func requestBaseURL | func requestBaseURL(r *http.Request, cfg *config.Config) string
+internal/server/files.go:234 func buildEmbedStrings | func buildEmbedStrings(f *db.File, owner *db.User, mediaType string) (displayName, siteName, ogSiteName, embedTitle, embedDesc string)
+internal/server/files.go:286 method Server.oembedHandler | func (s *Server) oembedHandler(w http.ResponseWriter, r *http.Request)
+internal/server/files.go:338 func fileCacheControl | func fileCacheControl(f *db.File) string
+internal/server/files.go:345 func fileETag | func fileETag(f *db.File) string
+internal/server/files.go:352 func isNotModified | func isNotModified(r *http.Request, etag string, lastModified time.Time) bool
+internal/server/files.go:373 const presignedURLTTL | const presignedURLTTL = time.Hour
+internal/server/files.go:375 method Server.serveFileHandler | func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request)
+internal/server/files.go:682 method Server.filesHandler | func (s *Server) filesHandler(w http.ResponseWriter, r *http.Request)
+internal/server/files.go:804 method Server.editFileHandler | func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request)
+internal/server/files.go:942 method Server.deleteHandler | func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request)
+internal/server/files.go:994 method Server.fileStatsAPIHandler | func (s *Server) fileStatsAPIHandler(w http.ResponseWriter, r *http.Request)
 internal/server/fixes_test.go:27 func setupTestServer test | func setupTestServer(t *testing.T) (*Server, *config.Config, *db.User, context.Context)
 internal/server/fixes_test.go:69 func Test404Layout test | func Test404Layout(t *testing.T)
 internal/server/fixes_test.go:109 func TestMediaServingAndChromiumHeaders test | func TestMediaServingAndChromiumHeaders(t *testing.T)
@@ -253,6 +294,27 @@ internal/server/guestcache.go:28 struct guestPageCache | type guestPageCache str
 internal/server/guestcache.go:33 method guestPageCache.get | func (c *guestPageCache) get(key guestPageKey) (guestPage, bool)
 internal/server/guestcache.go:40 method guestPageCache.put | func (c *guestPageCache) put(key guestPageKey, body []byte)
 internal/server/guestcache.go:51 func newGuestPageKey | func newGuestPageKey(name string, data map[string]interface{}, lang string, minify, gz bool) (guestPageKey, bool)
+internal/server/hardening_test.go:37 const testDataKey test | const testDataKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+internal/server/hardening_test.go:40 func sessionClient test | func sessionClient(t *testing.T, srv *Server) (*httptest.Server, func(method, path, contentType string, body io.Reader, headers ...string) *http.Response)
+internal/server/hardening_test.go:70 func uploadForm test | func uploadForm(t *testing.T, name string, content []byte, fields map[string]string) (string, io.Reader)
+internal/server/hardening_test.go:84 func useChunkDir test | func useChunkDir(t *testing.T)
+internal/server/hardening_test.go:90 func assertNoPlaintext test | func assertNoPlaintext(t *testing.T, marker string, dirs ...string)
+internal/server/hardening_test.go:105 func TestNoDeadlockBetweenDownloadsAndLogins test | func TestNoDeadlockBetweenDownloadsAndLogins(t *testing.T)
+internal/server/hardening_test.go:150 func TestLargeUploadLeavesNoTempFiles test | func TestLargeUploadLeavesNoTempFiles(t *testing.T)
+internal/server/hardening_test.go:173 func TestEncryptedUploadAndDownload test | func TestEncryptedUploadAndDownload(t *testing.T)
+internal/server/hardening_test.go:263 func TestEncryptionNeedsDataKey test | func TestEncryptionNeedsDataKey(t *testing.T)
+internal/server/hardening_test.go:287 func TestStorageDriveCannotPointToPrivateDirs test | func TestStorageDriveCannotPointToPrivateDirs(t *testing.T)
+internal/server/hardening_test.go:310 func post2FA test | func post2FA(srv *Server, session, code, ip string) *httptest.ResponseRecorder
+internal/server/hardening_test.go:320 func TestParallel2FAGuessesAreLimited test | func TestParallel2FAGuessesAreLimited(t *testing.T)
+internal/server/hardening_test.go:354 func TestPasskeyChangesKeepUsedTOTPCodesUsed test | func TestPasskeyChangesKeepUsedTOTPCodesUsed(t *testing.T)
+internal/server/hardening_test.go:377 func TestReauthenticationIsRequiredAndLimited test | func TestReauthenticationIsRequiredAndLimited(t *testing.T)
+internal/server/hardening_test.go:409 func TestSessionOfDeletedUserDoesNotFitNamesake test | func TestSessionOfDeletedUserDoesNotFitNamesake(t *testing.T)
+internal/server/hardening_test.go:428 func TestLoginLimits test | func TestLoginLimits(t *testing.T)
+internal/server/hardening_test.go:469 func TestConcurrentUploadsRespectQuota test | func TestConcurrentUploadsRespectQuota(t *testing.T)
+internal/server/hardening_test.go:498 func TestNoticesOnlyShowKnownTexts test | func TestNoticesOnlyShowKnownTexts(t *testing.T)
+internal/server/hardening_test.go:531 func TestPrivatePagesAreNotCached test | func TestPrivatePagesAreNotCached(t *testing.T)
+internal/server/hardening_test.go:541 func TestTLSPostQuantumKeyExchange test | func TestTLSPostQuantumKeyExchange(t *testing.T)
+internal/server/hardening_test.go:599 func TestSetupUsesTheChosenStorage test | func TestSetupUsesTheChosenStorage(t *testing.T)
 internal/server/httputil.go:10 func queryInt | func queryInt(r *http.Request, key string, fallback int) int
 internal/server/httputil.go:25 func formInt | func formInt(r *http.Request, key string, fallback int) int
 internal/server/httputil.go:40 func respondJSON | func respondJSON(w http.ResponseWriter, status int, data any)
@@ -286,6 +348,8 @@ internal/server/network_settings.go:16 func networkEnvLocked | func networkEnvLo
 internal/server/network_settings.go:27 func parseTrustedProxiesInput | func parseTrustedProxiesInput(raw string) ([]string, bool)
 internal/server/network_settings.go:46 method Server.applyNetworkFormLocked | func (s *Server) applyNetworkFormLocked(r *http.Request) string
 internal/server/network_settings.go:70 method Server.settingsActionNetwork | func (s *Server) settingsActionNetwork(w http.ResponseWriter, r *http.Request, user *db.User)
+internal/server/notices.go:10 var untranslatedNotices | var untranslatedNotices = map[string]bool{ "Cannot delete admin user": true, "Embed text exceeds maximum length": true, "Incorrect current password or 2FA code": true, "Invalid ac…
+internal/server/notices.go:37 func noticeFrom | func noticeFrom(r *http.Request, name string) string
 internal/server/perf_test.go:23 struct readFromRecorder test | type readFromRecorder struct { *httptest.ResponseRecorder fileSteps []int64 }
 internal/server/perf_test.go:28 method readFromRecorder.ReadFrom test | func (r *readFromRecorder) ReadFrom(src io.Reader) (int64, error)
 internal/server/perf_test.go:38 func TestDownloadHandsFilesToTheKernel test | func TestDownloadHandsFilesToTheKernel(t *testing.T)
@@ -293,28 +357,45 @@ internal/server/perf_test.go:82 func TestGuestPageCache test | func TestGuestPag
 internal/server/perf_test.go:130 func TestGuestPageKeyCoversTemplateSettings test | func TestGuestPageKeyCoversTemplateSettings(t *testing.T)
 internal/server/perf_test.go:146 func TestLogoAndStaticRevalidation test | func TestLogoAndStaticRevalidation(t *testing.T)
 internal/server/perf_test.go:168 func TestFormatHTMLSingleLine_Blocks test | func TestFormatHTMLSingleLine_Blocks(t *testing.T)
-internal/server/ratelimit.go:17 const loginMaxAttempts | const loginMaxAttempts = 10
-internal/server/ratelimit.go:18 const loginWindow | const loginWindow = 15 * time.Minute
-internal/server/ratelimit.go:19 const resetMaxAttempts | const resetMaxAttempts = 3
-internal/server/ratelimit.go:20 const resetLockoutDuration | const resetLockoutDuration = time.Hour
-internal/server/ratelimit.go:21 const twoFAMaxAttempts | const twoFAMaxAttempts = 5
-internal/server/ratelimit.go:22 const twoFASessionTTL | const twoFASessionTTL = 5 * time.Minute
-internal/server/ratelimit.go:23 const maxRateLimiterEntries | const maxRateLimiterEntries = 10000
-internal/server/ratelimit.go:27 var dummyHashOnce | var dummyHashOnce sync.Once
-internal/server/ratelimit.go:28 var dummyPasswordHash | var dummyPasswordHash []byte
-internal/server/ratelimit.go:32 func getDummyPasswordHash | func getDummyPasswordHash() []byte
-internal/server/ratelimit.go:43 struct twoFASession | type twoFASession struct { Username string ExpiresAt time.Time Attempts int }
-internal/server/ratelimit.go:49 struct authBucket | type authBucket struct { failures int windowStart time.Time blockedUntil time.Time }
-internal/server/ratelimit.go:56 struct authRateLimiter | type authRateLimiter struct { mu sync.Mutex buckets map[string]*authBucket }
-internal/server/ratelimit.go:61 func newAuthRateLimiter | func newAuthRateLimiter() *authRateLimiter
-internal/server/ratelimit.go:67 method authRateLimiter.check | func (l *authRateLimiter) check(key string, now time.Time) (blocked bool, retryAfter time.Duration)
-internal/server/ratelimit.go:85 method authRateLimiter.recordFailure | func (l *authRateLimiter) recordFailure(key string, now time.Time, maxAttempts int, window, baseLockout time.Duration) (attempts int, blocked bool, retryAfter time.Duration)
-internal/server/ratelimit.go:119 method authRateLimiter.reset | func (l *authRateLimiter) reset(key string)
-internal/server/ratelimit.go:125 method authRateLimiter.evictExpiredLocked | func (l *authRateLimiter) evictExpiredLocked(now time.Time)
-internal/server/ratelimit.go:147 func normalizeIP | func normalizeIP(addr string) string
-internal/server/ratelimit.go:155 func authRateKey | func authRateKey(scope, ip, username string) string
-internal/server/ratelimit.go:159 func setRetryAfterHeader | func setRetryAfterHeader(w http.ResponseWriter, d time.Duration)
-internal/server/ratelimit.go:168 func matchTOTPStep | func matchTOTPStep(code, secret string, now time.Time) (int64, bool)
+internal/server/ratelimit.go:18 const loginMaxAttempts | const loginMaxAttempts = 10
+internal/server/ratelimit.go:19 const loginWindow | const loginWindow = 15 * time.Minute
+internal/server/ratelimit.go:20 const resetMaxAttempts | const resetMaxAttempts = 3
+internal/server/ratelimit.go:21 const resetLockoutDuration | const resetLockoutDuration = time.Hour
+internal/server/ratelimit.go:22 const twoFAMaxAttempts | const twoFAMaxAttempts = 5
+internal/server/ratelimit.go:23 const twoFAAccountWindow | const twoFAAccountWindow = time.Hour
+internal/server/ratelimit.go:26 const loginMaxPerAccount | const loginMaxPerAccount = 100
+internal/server/ratelimit.go:27 const twoFASessionTTL | const twoFASessionTTL = 5 * time.Minute
+internal/server/ratelimit.go:28 const maxRateLimiterEntries | const maxRateLimiterEntries = 10000
+internal/server/ratelimit.go:32 var dummyHashOnce | var dummyHashOnce sync.Once
+internal/server/ratelimit.go:33 var dummyPasswordHash | var dummyPasswordHash []byte
+internal/server/ratelimit.go:37 func getDummyPasswordHash | func getDummyPasswordHash() []byte
+internal/server/ratelimit.go:48 struct twoFASession | type twoFASession struct { Username string ExpiresAt time.Time Attempts int // SessionVersion is the user's at the first step: a password change in between ends the login. Session…
+internal/server/ratelimit.go:56 struct authBucket | type authBucket struct { failures int windowStart time.Time blockedUntil time.Time }
+internal/server/ratelimit.go:63 struct authRateLimiter | type authRateLimiter struct { mu sync.Mutex buckets map[string]*authBucket }
+internal/server/ratelimit.go:68 func newAuthRateLimiter | func newAuthRateLimiter() *authRateLimiter
+internal/server/ratelimit.go:75 struct authLimit | type authLimit struct { key string max int window time.Duration lockout time.Duration }
+internal/server/ratelimit.go:83 struct authAttempt | type authAttempt struct { denied bool // the credential must not be checked at all locked bool // this was the last allowed attempt attempts int // highest number of attempts so f…
+internal/server/ratelimit.go:92 method authRateLimiter.begin | func (l *authRateLimiter) begin(now time.Time, limits ...authLimit) authAttempt
+internal/server/ratelimit.go:117 method authRateLimiter.refund | func (l *authRateLimiter) refund(lim authLimit)
+internal/server/ratelimit.go:133 method authRateLimiter.check | func (l *authRateLimiter) check(key string, now time.Time) (blocked bool, retryAfter time.Duration)
+internal/server/ratelimit.go:148 method authRateLimiter.recordFailure | func (l *authRateLimiter) recordFailure(key string, now time.Time, maxAttempts int, window, lockout time.Duration) (attempts int, blocked bool, retryAfter time.Duration)
+internal/server/ratelimit.go:154 method authRateLimiter.recordLocked | func (l *authRateLimiter) recordLocked(key string, now time.Time, maxAttempts int, window, lockout time.Duration) (attempts int, blocked bool, retryAfter time.Duration)
+internal/server/ratelimit.go:173 method authRateLimiter.reset | func (l *authRateLimiter) reset(key string)
+internal/server/ratelimit.go:181 method authRateLimiter.evictLocked | func (l *authRateLimiter) evictLocked(now time.Time)
+internal/server/ratelimit.go:209 func rateLimitIP | func rateLimitIP(addr string) string
+internal/server/ratelimit.go:223 func authRateKey | func authRateKey(scope, ip, username string) string
+internal/server/ratelimit.go:233 func setRetryAfterHeader | func setRetryAfterHeader(w http.ResponseWriter, d time.Duration)
+internal/server/ratelimit.go:242 func matchTOTPStep | func matchTOTPStep(code, secret string, now time.Time) (int64, bool)
+internal/server/reauth.go:23 var bcryptSlots | var bcryptSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
+internal/server/reauth.go:26 func passwordMatches | func passwordMatches(ctx context.Context, hash []byte, password string) bool
+internal/server/reauth.go:39 method Server.reauthenticate | func (s *Server) reauthenticate(r *http.Request, user *db.User, password, totpCode string) (ok bool, retryAfter time.Duration)
+internal/server/reauth.go:76 const deviceCookieName | const deviceCookieName = "fl_device"
+internal/server/reauth.go:77 const deviceCookieMaxAge | const deviceCookieMaxAge = 365 * 24 * 60 * 60
+internal/server/reauth.go:80 method Server.deviceMAC | func (s *Server) deviceMAC(id, username string) string
+internal/server/reauth.go:90 method Server.knownDevice | func (s *Server) knownDevice(r *http.Request, username string) (string, bool)
+internal/server/reauth.go:104 method Server.rememberDevice | func (s *Server) rememberDevice(w http.ResponseWriter, r *http.Request, username string)
+internal/server/reauth.go:120 method Server.secureCookies | func (s *Server) secureCookies() bool
+internal/server/reauth.go:128 method Server.accountLimit | func (s *Server) accountLimit(r *http.Request, scope, username string, max int, window time.Duration) authLimit
 internal/server/render.go:21 const maxPoolBufferSize | const maxPoolBufferSize = 1 << 20
 internal/server/render.go:23 var templateBufferPool | var templateBufferPool = sync.Pool{ New: func() any { return bytes.NewBuffer(make([]byte, 0, 16<<10)) }, }
 internal/server/render.go:29 var gzipWriterPool | var gzipWriterPool = sync.Pool{ New: func() any { return gzip.NewWriter(io.Discard) }, }
@@ -325,185 +406,189 @@ internal/server/render.go:202 func writeHTML | func writeHTML(w http.ResponseWri
 internal/server/render.go:214 method Server.render404 | func (s *Server) render404(w http.ResponseWriter, req ...*http.Request)
 internal/server/render.go:222 method Server.renderSetupError | func (s *Server) renderSetupError(w http.ResponseWriter, dbConfigured bool, errorMsg string, statusCode ...int)
 internal/server/render.go:239 method Server.dashboardHandler | func (s *Server) dashboardHandler(w http.ResponseWriter, r *http.Request)
-internal/server/render.go:303 method Server.logoHandler | func (s *Server) logoHandler(w http.ResponseWriter, r *http.Request)
+internal/server/render.go:303 func isLogoFileName | func isLogoFileName(name string) bool
+internal/server/render.go:311 method Server.logoHandler | func (s *Server) logoHandler(w http.ResponseWriter, r *http.Request)
 internal/server/s3_storage_test.go:19 func TestS3UploadFailureDoesNotFallbackToDefaultDrive test | func TestS3UploadFailureDoesNotFallbackToDefaultDrive(t *testing.T)
 internal/server/s3_storage_test.go:103 func TestUnifiedStoragePool_SwitchPrimaryDrive test | func TestUnifiedStoragePool_SwitchPrimaryDrive(t *testing.T)
 internal/server/s3_storage_test.go:196 func TestS3SettingsProtocolAndSkipSSL test | func TestS3SettingsProtocolAndSkipSSL(t *testing.T)
 internal/server/s3_storage_test.go:271 func TestS3RedirectPublicMode test | func TestS3RedirectPublicMode(t *testing.T)
-internal/server/security.go:22 func formatPasskeysDisplay | func formatPasskeysDisplay(webAuthnData string) []map[string]interface{}
-internal/server/security.go:42 method Server.settingsAccountHandler | func (s *Server) settingsAccountHandler(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:68 method Server.totpGenerateHandler | func (s *Server) totpGenerateHandler(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:96 method Server.totpVerifyHandler | func (s *Server) totpVerifyHandler(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:139 method Server.totpDisableHandler | func (s *Server) totpDisableHandler(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:178 method Server.recoveryGenerateHandler | func (s *Server) recoveryGenerateHandler(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:298 method Server.recoveryAckHandler | func (s *Server) recoveryAckHandler(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:310 method Server.webAuthnRegisterBegin | func (s *Server) webAuthnRegisterBegin(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:355 method Server.webAuthnRegisterFinish | func (s *Server) webAuthnRegisterFinish(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:417 method Server.webAuthnRenameHandler | func (s *Server) webAuthnRenameHandler(w http.ResponseWriter, r *http.Request)
-internal/server/security.go:543 method Server.webAuthnDeleteHandler | func (s *Server) webAuthnDeleteHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:23 func formatPasskeysDisplay | func formatPasskeysDisplay(webAuthnData string) []map[string]interface{}
+internal/server/security.go:43 method Server.settingsAccountHandler | func (s *Server) settingsAccountHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:69 method Server.totpGenerateHandler | func (s *Server) totpGenerateHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:97 method Server.totpVerifyHandler | func (s *Server) totpVerifyHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:151 method Server.totpDisableHandler | func (s *Server) totpDisableHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:194 method Server.reauthFailed | func (s *Server) reauthFailed(w http.ResponseWriter, r *http.Request, retryAfter time.Duration)
+internal/server/security.go:202 method Server.recoveryGenerateHandler | func (s *Server) recoveryGenerateHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:308 method Server.recoveryAckHandler | func (s *Server) recoveryAckHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:320 method Server.webAuthnRegisterBegin | func (s *Server) webAuthnRegisterBegin(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:388 method Server.webAuthnRegisterFinish | func (s *Server) webAuthnRegisterFinish(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:450 func cleanPasskeyName | func cleanPasskeyName(name string) string
+internal/server/security.go:455 method Server.webAuthnRenameHandler | func (s *Server) webAuthnRenameHandler(w http.ResponseWriter, r *http.Request)
+internal/server/security.go:581 method Server.webAuthnDeleteHandler | func (s *Server) webAuthnDeleteHandler(w http.ResponseWriter, r *http.Request)
 internal/server/server.go:31 struct Server | type Server struct { httpServer *http.Server db *sql.DB cfg *config.Config configPath string // Storage storage storage.Provider // Default legacy provider storageDrives map[strin…
-internal/server/server.go:67 const readEventsBufferSize | const readEventsBufferSize = 4096
-internal/server/server.go:68 const readBatchMaxEvents | const readBatchMaxEvents = 500
-internal/server/server.go:69 const readBatchFlushWindow | const readBatchFlushWindow = 10 * time.Millisecond
-internal/server/server.go:73 func New | func New(cfg *config.Config, database *sql.DB) *Server
-internal/server/server.go:182 const transferMinBandwidthBytesPerSec | const transferMinBandwidthBytesPerSec = 256 << 10
-internal/server/server.go:183 const minTransferDeadline | const minTransferDeadline = 60 * time.Second
-internal/server/server.go:184 const maxTransferDeadline | const maxTransferDeadline = 6 * time.Hour
-internal/server/server.go:185 const transferProgressBatchBytes | const transferProgressBatchBytes = 4 << 20
-internal/server/server.go:186 const transferBufferBytes | const transferBufferBytes = 128 << 10
-internal/server/server.go:187 const minSendfileBytes | const minSendfileBytes = 64 << 10
-internal/server/server.go:191 var transferBufPool | var transferBufPool = sync.Pool{ New: func() any { b := make([]byte, transferBufferBytes) return &b }, }
-internal/server/server.go:201 func transferBudget | func transferBudget(sizeBytes int64) time.Duration
-internal/server/server.go:220 struct deadlineExtendingResponseWriter | type deadlineExtendingResponseWriter struct { http.ResponseWriter rc *http.ResponseController stepTimeout time.Duration sinceExtend int64 plainHTTP1 bool }
-internal/server/server.go:228 func newDeadlineExtendingResponseWriter | func newDeadlineExtendingResponseWriter(w http.ResponseWriter, r *http.Request, initialBudget time.Duration) *deadlineExtendingResponseWriter
-internal/server/server.go:239 method deadlineExtendingResponseWriter.progress | func (dw *deadlineExtendingResponseWriter) progress(n int64)
-internal/server/server.go:251 method deadlineExtendingResponseWriter.ReadFrom | func (dw *deadlineExtendingResponseWriter) ReadFrom(src io.Reader) (int64, error)
-internal/server/server.go:277 method deadlineExtendingResponseWriter.copyBuffered | func (dw *deadlineExtendingResponseWriter) copyBuffered(src io.Reader) (int64, error)
-internal/server/server.go:284 method deadlineExtendingResponseWriter.Write | func (dw *deadlineExtendingResponseWriter) Write(p []byte) (int, error)
-internal/server/server.go:290 method deadlineExtendingResponseWriter.Flush | func (dw *deadlineExtendingResponseWriter) Flush()
-internal/server/server.go:296 method deadlineExtendingResponseWriter.Unwrap | func (dw *deadlineExtendingResponseWriter) Unwrap() http.ResponseWriter
-internal/server/server.go:301 method Server.routes | func (s *Server) routes() http.Handler
-internal/server/server.go:373 const defaultAppCSP | const defaultAppCSP = "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'uns…
-internal/server/server.go:376 method Server.securityHeadersMiddleware | func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler
-internal/server/server.go:397 method Server.requestBodyLimitMiddleware | func (s *Server) requestBodyLimitMiddleware(next http.Handler) http.Handler
-internal/server/server.go:407 method Server.SetConfigPath | func (s *Server) SetConfigPath(p string)
-internal/server/server.go:413 method Server.configPathLocked | func (s *Server) configPathLocked() string
-internal/server/server.go:421 method Server.ConfigPath | func (s *Server) ConfigPath() string
-internal/server/server.go:428 method Server.saveConfigLocked | func (s *Server) saveConfigLocked() error
-internal/server/server.go:434 func isPermissionDenied | func isPermissionDenied(err error) bool
-internal/server/server.go:441 func isPrivateOrLocalHost | func isPrivateOrLocalHost(host string) bool
-internal/server/server.go:459 method Server.Start | func (s *Server) Start() error
-internal/server/server.go:496 method Server.Shutdown | func (s *Server) Shutdown(ctx context.Context) error
-internal/server/server.go:510 method Server.recordRead | func (s *Server) recordRead(ev db.ReadEvent)
-internal/server/server.go:530 method Server.DroppedReads | func (s *Server) DroppedReads() int64
-internal/server/server.go:535 method Server.FlushReads | func (s *Server) FlushReads(ctx context.Context)
-internal/server/server.go:554 method Server.runReadBatchWriter | func (s *Server) runReadBatchWriter()
-internal/server/server.go:623 method Server.limiter | func (s *Server) limiter() *authRateLimiter
-internal/server/server.go:633 method Server.CheckConfigured | func (s *Server) CheckConfigured(ctx context.Context) (bool, error)
-internal/server/server.go:655 method Server.EnableSetupToken | func (s *Server) EnableSetupToken() string
-internal/server/server.go:667 method Server.isConfigured | func (s *Server) isConfigured() bool
-internal/server/server.go:676 method Server.initDrives | func (s *Server) initDrives(ctx context.Context)
-internal/server/server.go:719 method Server.getProvider | func (s *Server) getProvider(driveID string) storage.Provider
-internal/server/server.go:743 method Server.getUploadProvider | func (s *Server) getUploadProvider(driveID string) (storage.Provider, string, error)
-internal/server/server.go:796 method Server.healthHandler | func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request)
-internal/server/server.go:811 struct responseWriter | type responseWriter struct { http.ResponseWriter statusCode int bytesWritten int64 wroteHeader bool }
-internal/server/server.go:818 method responseWriter.WriteHeader | func (rw *responseWriter) WriteHeader(code int)
-internal/server/server.go:826 method responseWriter.Write | func (rw *responseWriter) Write(b []byte) (int, error)
-internal/server/server.go:836 method responseWriter.ReadFrom | func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error)
-internal/server/server.go:845 method responseWriter.Flush | func (rw *responseWriter) Flush()
-internal/server/server.go:851 method responseWriter.Unwrap | func (rw *responseWriter) Unwrap() http.ResponseWriter
-internal/server/server.go:855 func parsePeerAddr | func parsePeerAddr(raw string) (netip.Addr, bool)
-internal/server/server.go:870 func trustedProxyPrefixes | func trustedProxyPrefixes(configured []string) []netip.Prefix
-internal/server/server.go:889 func isAddrInPrefixes | func isAddrInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool
-internal/server/server.go:901 func isTrustedProxyRequest | func isTrustedProxyRequest(r *http.Request, cfg *config.Config) bool
-internal/server/server.go:912 method Server.clientIP | func (s *Server) clientIP(r *http.Request) string
-internal/server/server.go:953 method Server.loggingMiddleware | func (s *Server) loggingMiddleware(next http.Handler) http.Handler
-internal/server/server.go:991 method Server.recoveryMiddleware | func (s *Server) recoveryMiddleware(next http.Handler) http.Handler
-internal/server/server.go:1002 var allowedPreviewBots | var allowedPreviewBots = []string{ "discordbot", "twitterbot", "telegrambot", "slackbot", "whatsapp", "facebookexternalhit", "linkedinbot", "viber", "skypeuripreview", "vkshare", …
-internal/server/server.go:1016 var blockedSearchBotTokens | var blockedSearchBotTokens = []string{ "googlebot", "adsbot-google", "mediapartners-google", "googleother", "google-extended", "bingbot", "bingpreview", "msnbot", "adidxbot", "slu…
-internal/server/server.go:1070 func isSearchEngineBot | func isSearchEngineBot(uaStr string) bool
-internal/server/server.go:1088 method Server.indexingProtectionMiddleware | func (s *Server) indexingProtectionMiddleware(next http.Handler) http.Handler
-internal/server/server.go:1107 method Server.robotsTxtHandler | func (s *Server) robotsTxtHandler(w http.ResponseWriter, r *http.Request)
-internal/server/server.go:1121 method Server.internalError | func (s *Server) internalError(w http.ResponseWriter, r *http.Request, msg string, err error)
+internal/server/server.go:68 const readEventsBufferSize | const readEventsBufferSize = 4096
+internal/server/server.go:69 const readBatchMaxEvents | const readBatchMaxEvents = 500
+internal/server/server.go:70 const readBatchFlushWindow | const readBatchFlushWindow = 10 * time.Millisecond
+internal/server/server.go:74 func New | func New(cfg *config.Config, database *sql.DB) *Server
+internal/server/server.go:183 const transferMinBandwidthBytesPerSec | const transferMinBandwidthBytesPerSec = 256 << 10
+internal/server/server.go:184 const minTransferDeadline | const minTransferDeadline = 60 * time.Second
+internal/server/server.go:185 const maxTransferDeadline | const maxTransferDeadline = 6 * time.Hour
+internal/server/server.go:186 const transferProgressBatchBytes | const transferProgressBatchBytes = 4 << 20
+internal/server/server.go:187 const transferBufferBytes | const transferBufferBytes = 128 << 10
+internal/server/server.go:188 const minSendfileBytes | const minSendfileBytes = 64 << 10
+internal/server/server.go:192 var transferBufPool | var transferBufPool = sync.Pool{ New: func() any { b := make([]byte, transferBufferBytes) return &b }, }
+internal/server/server.go:202 func transferBudget | func transferBudget(sizeBytes int64) time.Duration
+internal/server/server.go:221 struct deadlineExtendingResponseWriter | type deadlineExtendingResponseWriter struct { http.ResponseWriter rc *http.ResponseController stepTimeout time.Duration sinceExtend int64 plainHTTP1 bool }
+internal/server/server.go:229 func newDeadlineExtendingResponseWriter | func newDeadlineExtendingResponseWriter(w http.ResponseWriter, r *http.Request, initialBudget time.Duration) *deadlineExtendingResponseWriter
+internal/server/server.go:240 method deadlineExtendingResponseWriter.progress | func (dw *deadlineExtendingResponseWriter) progress(n int64)
+internal/server/server.go:252 method deadlineExtendingResponseWriter.ReadFrom | func (dw *deadlineExtendingResponseWriter) ReadFrom(src io.Reader) (int64, error)
+internal/server/server.go:278 method deadlineExtendingResponseWriter.copyBuffered | func (dw *deadlineExtendingResponseWriter) copyBuffered(src io.Reader) (int64, error)
+internal/server/server.go:285 method deadlineExtendingResponseWriter.Write | func (dw *deadlineExtendingResponseWriter) Write(p []byte) (int, error)
+internal/server/server.go:291 method deadlineExtendingResponseWriter.Flush | func (dw *deadlineExtendingResponseWriter) Flush()
+internal/server/server.go:297 method deadlineExtendingResponseWriter.Unwrap | func (dw *deadlineExtendingResponseWriter) Unwrap() http.ResponseWriter
+internal/server/server.go:302 method Server.routes | func (s *Server) routes() http.Handler
+internal/server/server.go:374 const defaultAppCSP | const defaultAppCSP = "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'uns…
+internal/server/server.go:377 method Server.securityHeadersMiddleware | func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler
+internal/server/server.go:400 method Server.requestBodyLimitMiddleware | func (s *Server) requestBodyLimitMiddleware(next http.Handler) http.Handler
+internal/server/server.go:410 method Server.SetConfigPath | func (s *Server) SetConfigPath(p string)
+internal/server/server.go:416 method Server.configPathLocked | func (s *Server) configPathLocked() string
+internal/server/server.go:424 method Server.ConfigPath | func (s *Server) ConfigPath() string
+internal/server/server.go:431 method Server.saveConfigLocked | func (s *Server) saveConfigLocked() error
+internal/server/server.go:437 func isPermissionDenied | func isPermissionDenied(err error) bool
+internal/server/server.go:444 func isPrivateOrLocalHost | func isPrivateOrLocalHost(host string) bool
+internal/server/server.go:464 func serverTLSConfig | func serverTLSConfig() *tls.Config
+internal/server/server.go:469 method Server.Start | func (s *Server) Start() error
+internal/server/server.go:503 method Server.Shutdown | func (s *Server) Shutdown(ctx context.Context) error
+internal/server/server.go:517 method Server.recordRead | func (s *Server) recordRead(ev db.ReadEvent)
+internal/server/server.go:537 method Server.DroppedReads | func (s *Server) DroppedReads() int64
+internal/server/server.go:542 method Server.FlushReads | func (s *Server) FlushReads(ctx context.Context)
+internal/server/server.go:561 method Server.runReadBatchWriter | func (s *Server) runReadBatchWriter()
+internal/server/server.go:630 method Server.limiter | func (s *Server) limiter() *authRateLimiter
+internal/server/server.go:646 method Server.CheckConfigured | func (s *Server) CheckConfigured(ctx context.Context) (bool, error)
+internal/server/server.go:668 method Server.EnableSetupToken | func (s *Server) EnableSetupToken() string
+internal/server/server.go:680 method Server.isConfigured | func (s *Server) isConfigured() bool
+internal/server/server.go:689 method Server.initDrives | func (s *Server) initDrives(ctx context.Context)
+internal/server/server.go:733 method Server.getProvider | func (s *Server) getProvider(driveID string) storage.Provider
+internal/server/server.go:757 method Server.getUploadProvider | func (s *Server) getUploadProvider(driveID string) (storage.Provider, string, error)
+internal/server/server.go:810 method Server.healthHandler | func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request)
+internal/server/server.go:825 struct responseWriter | type responseWriter struct { http.ResponseWriter statusCode int bytesWritten int64 wroteHeader bool }
+internal/server/server.go:832 method responseWriter.WriteHeader | func (rw *responseWriter) WriteHeader(code int)
+internal/server/server.go:840 method responseWriter.Write | func (rw *responseWriter) Write(b []byte) (int, error)
+internal/server/server.go:850 method responseWriter.ReadFrom | func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error)
+internal/server/server.go:859 method responseWriter.Flush | func (rw *responseWriter) Flush()
+internal/server/server.go:865 method responseWriter.Unwrap | func (rw *responseWriter) Unwrap() http.ResponseWriter
+internal/server/server.go:869 func parsePeerAddr | func parsePeerAddr(raw string) (netip.Addr, bool)
+internal/server/server.go:884 func trustedProxyPrefixes | func trustedProxyPrefixes(configured []string) []netip.Prefix
+internal/server/server.go:903 func isAddrInPrefixes | func isAddrInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool
+internal/server/server.go:915 func isTrustedProxyRequest | func isTrustedProxyRequest(r *http.Request, cfg *config.Config) bool
+internal/server/server.go:926 method Server.clientIP | func (s *Server) clientIP(r *http.Request) string
+internal/server/server.go:967 method Server.loggingMiddleware | func (s *Server) loggingMiddleware(next http.Handler) http.Handler
+internal/server/server.go:1005 method Server.recoveryMiddleware | func (s *Server) recoveryMiddleware(next http.Handler) http.Handler
+internal/server/server.go:1016 var allowedPreviewBots | var allowedPreviewBots = []string{ "discordbot", "twitterbot", "telegrambot", "slackbot", "whatsapp", "facebookexternalhit", "linkedinbot", "viber", "skypeuripreview", "vkshare", …
+internal/server/server.go:1030 var blockedSearchBotTokens | var blockedSearchBotTokens = []string{ "googlebot", "adsbot-google", "mediapartners-google", "googleother", "google-extended", "bingbot", "bingpreview", "msnbot", "adidxbot", "slu…
+internal/server/server.go:1084 func isSearchEngineBot | func isSearchEngineBot(uaStr string) bool
+internal/server/server.go:1102 method Server.indexingProtectionMiddleware | func (s *Server) indexingProtectionMiddleware(next http.Handler) http.Handler
+internal/server/server.go:1121 method Server.robotsTxtHandler | func (s *Server) robotsTxtHandler(w http.ResponseWriter, r *http.Request)
+internal/server/server.go:1135 method Server.internalError | func (s *Server) internalError(w http.ResponseWriter, r *http.Request, msg string, err error)
 internal/server/server_test.go:38 func TestHealthHandler test | func TestHealthHandler(t *testing.T)
 internal/server/server_test.go:62 func TestTOTPGenerateAndVerify test | func TestTOTPGenerateAndVerify(t *testing.T)
-internal/server/server_test.go:154 func TestInternalErrorGenericResponse test | func TestInternalErrorGenericResponse(t *testing.T)
-internal/server/server_test.go:208 func TestLoggingMiddleware test | func TestLoggingMiddleware(t *testing.T)
-internal/server/server_test.go:245 func TestRecoveryMiddleware test | func TestRecoveryMiddleware(t *testing.T)
-internal/server/server_test.go:270 func TestPasskeyRenameAndDelete test | func TestPasskeyRenameAndDelete(t *testing.T)
-internal/server/server_test.go:378 func TestLogin2FAHandler test | func TestLogin2FAHandler(t *testing.T)
-internal/server/server_test.go:471 func TestClassifyUserAgent test | func TestClassifyUserAgent(t *testing.T)
-internal/server/server_test.go:505 func TestServeFile_StatsTracking test | func TestServeFile_StatsTracking(t *testing.T)
-internal/server/server_test.go:605 func TestEditFile_StatsToggleAndReset test | func TestEditFile_StatsToggleAndReset(t *testing.T)
-internal/server/server_test.go:716 func TestUploadHandler_StatsEnabled test | func TestUploadHandler_StatsEnabled(t *testing.T)
-internal/server/server_test.go:809 func TestFileStatsAPIHandler test | func TestFileStatsAPIHandler(t *testing.T)
-internal/server/server_test.go:891 func TestRecoveryCodeAndPasswordReset test | func TestRecoveryCodeAndPasswordReset(t *testing.T)
-internal/server/server_test.go:1071 func TestIndexingProtection test | func TestIndexingProtection(t *testing.T)
-internal/server/server_test.go:1174 func TestPersonalMediaEmbedPreview test | func TestPersonalMediaEmbedPreview(t *testing.T)
-internal/server/server_test.go:1313 func TestSanitizeFileName test | func TestSanitizeFileName(t *testing.T)
-internal/server/server_test.go:1357 func FuzzSanitizeFileName test | func FuzzSanitizeFileName(f *testing.F)
-internal/server/server_test.go:1387 func TestChunkUploadPathTraversalPrevented test | func TestChunkUploadPathTraversalPrevented(t *testing.T)
-internal/server/server_test.go:1521 func TestWeakJWTKeyRejectedAndForgedTokenBlocked test | func TestWeakJWTKeyRejectedAndForgedTokenBlocked(t *testing.T)
-internal/server/server_test.go:1574 func TestStoredXSSMitigatedOnServedFiles test | func TestStoredXSSMitigatedOnServedFiles(t *testing.T)
-internal/server/server_test.go:1697 func TestSetupFailClosedTokenAndLockout test | func TestSetupFailClosedTokenAndLockout(t *testing.T)
-internal/server/server_test.go:1794 func TestLoginAnd2FABruteForceAndReplayProtection test | func TestLoginAnd2FABruteForceAndReplayProtection(t *testing.T)
-internal/server/server_test.go:1978 func TestChunkUploadBoundsAndQuotaEnforcement test | func TestChunkUploadBoundsAndQuotaEnforcement(t *testing.T)
-internal/server/server_test.go:2158 func TestChunkUploadSessionOwnerBinding test | func TestChunkUploadSessionOwnerBinding(t *testing.T)
-internal/server/server_test.go:2279 func TestRequestBodySizeLimitsAndLogoValidation test | func TestRequestBodySizeLimitsAndLogoValidation(t *testing.T)
-internal/server/server_test.go:2372 func extractSessionCookie test | func extractSessionCookie(rr *httptest.ResponseRecorder) *http.Cookie
-internal/server/server_test.go:2381 func TestSessionRevocation test | func TestSessionRevocation(t *testing.T)
-internal/server/server_test.go:2538 func TestPrivateFileAuthorization test | func TestPrivateFileAuthorization(t *testing.T)
-internal/server/server_test.go:2644 func TestRecoveryGenerateWithTOTP test | func TestRecoveryGenerateWithTOTP(t *testing.T)
-internal/server/server_test.go:2694 func TestSecurityHeadersMiddleware test | func TestSecurityHeadersMiddleware(t *testing.T)
-internal/server/server_test.go:2785 func TestCSRFCrossOriginProtectionAndCookieSecurity test | func TestCSRFCrossOriginProtectionAndCookieSecurity(t *testing.T)
-internal/server/server_test.go:2914 func TestSecretsProtectionAtRestAndInUI test | func TestSecretsProtectionAtRestAndInUI(t *testing.T)
-internal/server/server_test.go:3043 func TestTTLStoreBoundsAndWebAuthnRateLimit test | func TestTTLStoreBoundsAndWebAuthnRateLimit(t *testing.T)
-internal/server/server_test.go:3119 func TestInputValidationAndPasswordPolicy test | func TestInputValidationAndPasswordPolicy(t *testing.T)
-internal/server/server_test.go:3312 func TestSecurityAuditLoggingInProductionAndLogInjection test | func TestSecurityAuditLoggingInProductionAndLogInjection(t *testing.T)
-internal/server/server_test.go:3374 func urlValuesEncode test | func urlValuesEncode(m map[string]string) string
-internal/server/server_test.go:3382 func TestTrustedProxyClientIPAndHostHeaderProtection test | func TestTrustedProxyClientIPAndHostHeaderProtection(t *testing.T)
-internal/server/server_test.go:3490 func TestWebAuthnCredentialPersistenceAndErrorSanitization test | func TestWebAuthnCredentialPersistenceAndErrorSanitization(t *testing.T)
-internal/server/server_test.go:3595 func TestPerf01_ServerTimeoutsAndDeadlineExtension test | func TestPerf01_ServerTimeoutsAndDeadlineExtension(t *testing.T)
-internal/server/server_test.go:3689 func TestPerf02_RangeConditionalCacheAndHead test | func TestPerf02_RangeConditionalCacheAndHead(t *testing.T)
-internal/server/server_test.go:3841 func BenchmarkServeFile_SeekRangeVsFull test | func BenchmarkServeFile_SeekRangeVsFull(b *testing.B)
-internal/server/server_test.go:3940 func TestPerf04_BoundedReadBatcherAndShutdownDrain test | func TestPerf04_BoundedReadBatcherAndShutdownDrain(t *testing.T)
-internal/server/server_test.go:4019 struct perf05CountingDriver test | type perf05CountingDriver struct { driver.Driver mu sync.Mutex queries []string }
-internal/server/server_test.go:4025 method perf05CountingDriver.Open test | func (d *perf05CountingDriver) Open(name string) (driver.Conn, error)
-internal/server/server_test.go:4033 method perf05CountingDriver.record test | func (d *perf05CountingDriver) record(q string)
-internal/server/server_test.go:4039 method perf05CountingDriver.reset test | func (d *perf05CountingDriver) reset()
-internal/server/server_test.go:4045 method perf05CountingDriver.count test | func (d *perf05CountingDriver) count() int
-internal/server/server_test.go:4051 method perf05CountingDriver.all test | func (d *perf05CountingDriver) all() []string
-internal/server/server_test.go:4059 struct perf05CountingConn test | type perf05CountingConn struct { parent driver.Conn drv *perf05CountingDriver }
-internal/server/server_test.go:4064 method perf05CountingConn.Prepare test | func (c *perf05CountingConn) Prepare(query string) (driver.Stmt, error)
-internal/server/server_test.go:4072 method perf05CountingConn.Close test | func (c *perf05CountingConn) Close() error
-internal/server/server_test.go:4076 method perf05CountingConn.Begin test | func (c *perf05CountingConn) Begin() (driver.Tx, error)
-internal/server/server_test.go:4080 method perf05CountingConn.BeginTx test | func (c *perf05CountingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error)
-internal/server/server_test.go:4087 method perf05CountingConn.Ping test | func (c *perf05CountingConn) Ping(ctx context.Context) error
-internal/server/server_test.go:4094 method perf05CountingConn.QueryContext test | func (c *perf05CountingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error)
-internal/server/server_test.go:4106 method perf05CountingConn.ExecContext test | func (c *perf05CountingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error)
-internal/server/server_test.go:4118 struct perf05CountingStmt test | type perf05CountingStmt struct { driver.Stmt drv *perf05CountingDriver query string }
-internal/server/server_test.go:4124 method perf05CountingStmt.Query test | func (s *perf05CountingStmt) Query(args []driver.Value) (driver.Rows, error)
-internal/server/server_test.go:4129 method perf05CountingStmt.QueryContext test | func (s *perf05CountingStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error)
-internal/server/server_test.go:4141 method perf05CountingStmt.Exec test | func (s *perf05CountingStmt) Exec(args []driver.Value) (driver.Result, error)
-internal/server/server_test.go:4146 method perf05CountingStmt.ExecContext test | func (s *perf05CountingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error)
-internal/server/server_test.go:4159 var perf05DriverInstance test | var perf05DriverInstance = &perf05CountingDriver{Driver: &sqlite.Driver{}}
-internal/server/server_test.go:4160 var perf05DriverOnce test | var perf05DriverOnce sync.Once
-internal/server/server_test.go:4163 func initPerf05Driver test | func initPerf05Driver()
-internal/server/server_test.go:4169 func TestPerf05_AuthenticatedRequestQueryCount test | func TestPerf05_AuthenticatedRequestQueryCount(t *testing.T)
-internal/server/server_test.go:4259 func BenchmarkPerf05_AuthContextVsRedundantLookups test | func BenchmarkPerf05_AuthContextVsRedundantLookups(b *testing.B)
-internal/server/server_test.go:4318 func TestPerf06_ChunkedUploadZeroCopyAndDirectStreaming test | func TestPerf06_ChunkedUploadZeroCopyAndDirectStreaming(t *testing.T)
-internal/server/server_test.go:4491 func BenchmarkPerf06_ChunkWriteAtDirectVsThreePhaseAssembly test | func BenchmarkPerf06_ChunkWriteAtDirectVsThreePhaseAssembly(b *testing.B)
-internal/server/server_test.go:4570 func TestPerf07_SubusersPageQueryCount test | func TestPerf07_SubusersPageQueryCount(t *testing.T)
-internal/server/server_test.go:4645 func TestPerf07_FilesKeysetPaginationAndSearchHandler test | func TestPerf07_FilesKeysetPaginationAndSearchHandler(t *testing.T)
-internal/server/server_test.go:4775 func BenchmarkPerf07_FilesPageKeysetVsUnpaginated test | func BenchmarkPerf07_FilesPageKeysetVsUnpaginated(b *testing.B)
-internal/server/server_test.go:4833 func TestEmbeddedAssetsAndStaticServing test | func TestEmbeddedAssetsAndStaticServing(t *testing.T)
-internal/server/server_test.go:4995 func TestPerf09_TemplateRenderingBufferPool test | func TestPerf09_TemplateRenderingBufferPool(t *testing.T)
-internal/server/server_test.go:5053 func TestGzipCompression_StaticAssetsAndHTML test | func TestGzipCompression_StaticAssetsAndHTML(t *testing.T)
-internal/server/server_test.go:5176 func TestSingleLineResponseOptimization test | func TestSingleLineResponseOptimization(t *testing.T)
-internal/server/server_test.go:5229 func TestSettingsAction_CompressionToggle test | func TestSettingsAction_CompressionToggle(t *testing.T)
-internal/server/server_test.go:5293 func BenchmarkRenderTemplate_Buffered test | func BenchmarkRenderTemplate_Buffered(b *testing.B)
-internal/server/server_test.go:5325 func BenchmarkStaticAsset_GzipPrecompressed test | func BenchmarkStaticAsset_GzipPrecompressed(b *testing.B)
-internal/server/settings.go:21 method Server.settingsHandler | func (s *Server) settingsHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:56 method Server.settingsAppearanceHandler | func (s *Server) settingsAppearanceHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:78 method Server.settingsEmbedHandler | func (s *Server) settingsEmbedHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:100 method Server.settingsStorageHandler | func (s *Server) settingsStorageHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:133 method Server.settingsSubusersHandler | func (s *Server) settingsSubusersHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:192 func isValidLogoMagicBytes | func isValidLogoMagicBytes(ext string, blob []byte) bool
-internal/server/settings.go:225 method Server.parseSettingsActionBody | func (s *Server) parseSettingsActionBody(w http.ResponseWriter, r *http.Request, action string) bool
-internal/server/settings.go:262 method Server.settingsActionHandler | func (s *Server) settingsActionHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:299 method Server.settingsActionStorage | func (s *Server) settingsActionStorage(w http.ResponseWriter, r *http.Request, user *db.User)
-internal/server/settings.go:389 method Server.settingsActionAppearance | func (s *Server) settingsActionAppearance(w http.ResponseWriter, r *http.Request, user *db.User)
-internal/server/settings.go:523 method Server.settingsActionIndexing | func (s *Server) settingsActionIndexing(w http.ResponseWriter, r *http.Request, user *db.User)
-internal/server/settings.go:537 method Server.settingsActionCompression | func (s *Server) settingsActionCompression(w http.ResponseWriter, r *http.Request, user *db.User)
-internal/server/settings.go:553 method Server.settingsActionEmbed | func (s *Server) settingsActionEmbed(w http.ResponseWriter, r *http.Request, user *db.User)
-internal/server/settings.go:601 method Server.settingsActionPassword | func (s *Server) settingsActionPassword(w http.ResponseWriter, r *http.Request, user *db.User)
-internal/server/settings.go:631 method Server.settingsRemoveLogoHandler | func (s *Server) settingsRemoveLogoHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:660 method Server.addUserHandler | func (s *Server) addUserHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:720 method Server.deleteUserHandler | func (s *Server) deleteUserHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:792 method Server.editUserQuotaHandler | func (s *Server) editUserQuotaHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:836 method Server.settingsPasswordHandler | func (s *Server) settingsPasswordHandler(w http.ResponseWriter, r *http.Request)
-internal/server/settings.go:858 struct testS3Request | type testS3Request struct { DriveID string `json:"drive_id"` Endpoint string `json:"s3_endpoint"` Region string `json:"s3_region"` Bucket string `json:"s3_bucket"` AccessKey strin…
-internal/server/settings.go:869 method Server.adminTestS3Handler | func (s *Server) adminTestS3Handler(w http.ResponseWriter, r *http.Request)
+internal/server/server_test.go:155 func TestInternalErrorGenericResponse test | func TestInternalErrorGenericResponse(t *testing.T)
+internal/server/server_test.go:209 func TestLoggingMiddleware test | func TestLoggingMiddleware(t *testing.T)
+internal/server/server_test.go:246 func TestRecoveryMiddleware test | func TestRecoveryMiddleware(t *testing.T)
+internal/server/server_test.go:271 func TestPasskeyRenameAndDelete test | func TestPasskeyRenameAndDelete(t *testing.T)
+internal/server/server_test.go:379 func TestLogin2FAHandler test | func TestLogin2FAHandler(t *testing.T)
+internal/server/server_test.go:472 func TestClassifyUserAgent test | func TestClassifyUserAgent(t *testing.T)
+internal/server/server_test.go:506 func TestServeFile_StatsTracking test | func TestServeFile_StatsTracking(t *testing.T)
+internal/server/server_test.go:606 func TestEditFile_StatsToggleAndReset test | func TestEditFile_StatsToggleAndReset(t *testing.T)
+internal/server/server_test.go:717 func TestUploadHandler_StatsEnabled test | func TestUploadHandler_StatsEnabled(t *testing.T)
+internal/server/server_test.go:810 func TestFileStatsAPIHandler test | func TestFileStatsAPIHandler(t *testing.T)
+internal/server/server_test.go:892 func TestRecoveryCodeAndPasswordReset test | func TestRecoveryCodeAndPasswordReset(t *testing.T)
+internal/server/server_test.go:1072 func TestIndexingProtection test | func TestIndexingProtection(t *testing.T)
+internal/server/server_test.go:1175 func TestPersonalMediaEmbedPreview test | func TestPersonalMediaEmbedPreview(t *testing.T)
+internal/server/server_test.go:1314 func TestSanitizeFileName test | func TestSanitizeFileName(t *testing.T)
+internal/server/server_test.go:1358 func FuzzSanitizeFileName test | func FuzzSanitizeFileName(f *testing.F)
+internal/server/server_test.go:1388 func TestChunkUploadPathTraversalPrevented test | func TestChunkUploadPathTraversalPrevented(t *testing.T)
+internal/server/server_test.go:1522 func TestWeakJWTKeyRejectedAndForgedTokenBlocked test | func TestWeakJWTKeyRejectedAndForgedTokenBlocked(t *testing.T)
+internal/server/server_test.go:1575 func TestStoredXSSMitigatedOnServedFiles test | func TestStoredXSSMitigatedOnServedFiles(t *testing.T)
+internal/server/server_test.go:1698 func TestSetupFailClosedTokenAndLockout test | func TestSetupFailClosedTokenAndLockout(t *testing.T)
+internal/server/server_test.go:1795 func TestLoginAnd2FABruteForceAndReplayProtection test | func TestLoginAnd2FABruteForceAndReplayProtection(t *testing.T)
+internal/server/server_test.go:1979 func TestChunkUploadBoundsAndQuotaEnforcement test | func TestChunkUploadBoundsAndQuotaEnforcement(t *testing.T)
+internal/server/server_test.go:2159 func TestChunkUploadSessionOwnerBinding test | func TestChunkUploadSessionOwnerBinding(t *testing.T)
+internal/server/server_test.go:2280 func TestRequestBodySizeLimitsAndLogoValidation test | func TestRequestBodySizeLimitsAndLogoValidation(t *testing.T)
+internal/server/server_test.go:2373 func extractSessionCookie test | func extractSessionCookie(rr *httptest.ResponseRecorder) *http.Cookie
+internal/server/server_test.go:2382 func TestSessionRevocation test | func TestSessionRevocation(t *testing.T)
+internal/server/server_test.go:2539 func TestPrivateFileAuthorization test | func TestPrivateFileAuthorization(t *testing.T)
+internal/server/server_test.go:2645 func TestRecoveryGenerateWithTOTP test | func TestRecoveryGenerateWithTOTP(t *testing.T)
+internal/server/server_test.go:2695 func TestSecurityHeadersMiddleware test | func TestSecurityHeadersMiddleware(t *testing.T)
+internal/server/server_test.go:2786 func TestCSRFCrossOriginProtectionAndCookieSecurity test | func TestCSRFCrossOriginProtectionAndCookieSecurity(t *testing.T)
+internal/server/server_test.go:2915 func TestSecretsProtectionAtRestAndInUI test | func TestSecretsProtectionAtRestAndInUI(t *testing.T)
+internal/server/server_test.go:3044 func TestTTLStoreBoundsAndWebAuthnRateLimit test | func TestTTLStoreBoundsAndWebAuthnRateLimit(t *testing.T)
+internal/server/server_test.go:3120 func TestInputValidationAndPasswordPolicy test | func TestInputValidationAndPasswordPolicy(t *testing.T)
+internal/server/server_test.go:3313 func TestSecurityAuditLoggingInProductionAndLogInjection test | func TestSecurityAuditLoggingInProductionAndLogInjection(t *testing.T)
+internal/server/server_test.go:3375 func urlValuesEncode test | func urlValuesEncode(m map[string]string) string
+internal/server/server_test.go:3383 func TestTrustedProxyClientIPAndHostHeaderProtection test | func TestTrustedProxyClientIPAndHostHeaderProtection(t *testing.T)
+internal/server/server_test.go:3491 func TestWebAuthnCredentialPersistenceAndErrorSanitization test | func TestWebAuthnCredentialPersistenceAndErrorSanitization(t *testing.T)
+internal/server/server_test.go:3596 func TestPerf01_ServerTimeoutsAndDeadlineExtension test | func TestPerf01_ServerTimeoutsAndDeadlineExtension(t *testing.T)
+internal/server/server_test.go:3690 func TestPerf02_RangeConditionalCacheAndHead test | func TestPerf02_RangeConditionalCacheAndHead(t *testing.T)
+internal/server/server_test.go:3842 func BenchmarkServeFile_SeekRangeVsFull test | func BenchmarkServeFile_SeekRangeVsFull(b *testing.B)
+internal/server/server_test.go:3941 func TestPerf04_BoundedReadBatcherAndShutdownDrain test | func TestPerf04_BoundedReadBatcherAndShutdownDrain(t *testing.T)
+internal/server/server_test.go:4020 struct perf05CountingDriver test | type perf05CountingDriver struct { driver.Driver mu sync.Mutex queries []string }
+internal/server/server_test.go:4026 method perf05CountingDriver.Open test | func (d *perf05CountingDriver) Open(name string) (driver.Conn, error)
+internal/server/server_test.go:4034 method perf05CountingDriver.record test | func (d *perf05CountingDriver) record(q string)
+internal/server/server_test.go:4040 method perf05CountingDriver.reset test | func (d *perf05CountingDriver) reset()
+internal/server/server_test.go:4046 method perf05CountingDriver.count test | func (d *perf05CountingDriver) count() int
+internal/server/server_test.go:4052 method perf05CountingDriver.all test | func (d *perf05CountingDriver) all() []string
+internal/server/server_test.go:4060 struct perf05CountingConn test | type perf05CountingConn struct { parent driver.Conn drv *perf05CountingDriver }
+internal/server/server_test.go:4065 method perf05CountingConn.Prepare test | func (c *perf05CountingConn) Prepare(query string) (driver.Stmt, error)
+internal/server/server_test.go:4073 method perf05CountingConn.Close test | func (c *perf05CountingConn) Close() error
+internal/server/server_test.go:4077 method perf05CountingConn.Begin test | func (c *perf05CountingConn) Begin() (driver.Tx, error)
+internal/server/server_test.go:4081 method perf05CountingConn.BeginTx test | func (c *perf05CountingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error)
+internal/server/server_test.go:4088 method perf05CountingConn.Ping test | func (c *perf05CountingConn) Ping(ctx context.Context) error
+internal/server/server_test.go:4095 method perf05CountingConn.QueryContext test | func (c *perf05CountingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error)
+internal/server/server_test.go:4107 method perf05CountingConn.ExecContext test | func (c *perf05CountingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error)
+internal/server/server_test.go:4119 struct perf05CountingStmt test | type perf05CountingStmt struct { driver.Stmt drv *perf05CountingDriver query string }
+internal/server/server_test.go:4125 method perf05CountingStmt.Query test | func (s *perf05CountingStmt) Query(args []driver.Value) (driver.Rows, error)
+internal/server/server_test.go:4130 method perf05CountingStmt.QueryContext test | func (s *perf05CountingStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error)
+internal/server/server_test.go:4142 method perf05CountingStmt.Exec test | func (s *perf05CountingStmt) Exec(args []driver.Value) (driver.Result, error)
+internal/server/server_test.go:4147 method perf05CountingStmt.ExecContext test | func (s *perf05CountingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error)
+internal/server/server_test.go:4160 var perf05DriverInstance test | var perf05DriverInstance = &perf05CountingDriver{Driver: &sqlite.Driver{}}
+internal/server/server_test.go:4161 var perf05DriverOnce test | var perf05DriverOnce sync.Once
+internal/server/server_test.go:4164 func initPerf05Driver test | func initPerf05Driver()
+internal/server/server_test.go:4170 func TestPerf05_AuthenticatedRequestQueryCount test | func TestPerf05_AuthenticatedRequestQueryCount(t *testing.T)
+internal/server/server_test.go:4260 func BenchmarkPerf05_AuthContextVsRedundantLookups test | func BenchmarkPerf05_AuthContextVsRedundantLookups(b *testing.B)
+internal/server/server_test.go:4319 func TestPerf06_ChunkedUploadZeroCopyAndDirectStreaming test | func TestPerf06_ChunkedUploadZeroCopyAndDirectStreaming(t *testing.T)
+internal/server/server_test.go:4492 func BenchmarkPerf06_ChunkWriteAtDirectVsThreePhaseAssembly test | func BenchmarkPerf06_ChunkWriteAtDirectVsThreePhaseAssembly(b *testing.B)
+internal/server/server_test.go:4571 func TestPerf07_SubusersPageQueryCount test | func TestPerf07_SubusersPageQueryCount(t *testing.T)
+internal/server/server_test.go:4646 func TestPerf07_FilesKeysetPaginationAndSearchHandler test | func TestPerf07_FilesKeysetPaginationAndSearchHandler(t *testing.T)
+internal/server/server_test.go:4776 func BenchmarkPerf07_FilesPageKeysetVsUnpaginated test | func BenchmarkPerf07_FilesPageKeysetVsUnpaginated(b *testing.B)
+internal/server/server_test.go:4834 func TestEmbeddedAssetsAndStaticServing test | func TestEmbeddedAssetsAndStaticServing(t *testing.T)
+internal/server/server_test.go:4996 func TestPerf09_TemplateRenderingBufferPool test | func TestPerf09_TemplateRenderingBufferPool(t *testing.T)
+internal/server/server_test.go:5054 func TestGzipCompression_StaticAssetsAndHTML test | func TestGzipCompression_StaticAssetsAndHTML(t *testing.T)
+internal/server/server_test.go:5177 func TestSingleLineResponseOptimization test | func TestSingleLineResponseOptimization(t *testing.T)
+internal/server/server_test.go:5230 func TestSettingsAction_CompressionToggle test | func TestSettingsAction_CompressionToggle(t *testing.T)
+internal/server/server_test.go:5294 func BenchmarkRenderTemplate_Buffered test | func BenchmarkRenderTemplate_Buffered(b *testing.B)
+internal/server/server_test.go:5326 func BenchmarkStaticAsset_GzipPrecompressed test | func BenchmarkStaticAsset_GzipPrecompressed(b *testing.B)
+internal/server/settings.go:22 method Server.settingsHandler | func (s *Server) settingsHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:57 method Server.settingsAppearanceHandler | func (s *Server) settingsAppearanceHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:79 method Server.settingsEmbedHandler | func (s *Server) settingsEmbedHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:101 method Server.settingsStorageHandler | func (s *Server) settingsStorageHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:135 method Server.settingsSubusersHandler | func (s *Server) settingsSubusersHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:194 func isValidLogoMagicBytes | func isValidLogoMagicBytes(ext string, blob []byte) bool
+internal/server/settings.go:227 method Server.parseSettingsActionBody | func (s *Server) parseSettingsActionBody(w http.ResponseWriter, r *http.Request, action string) bool
+internal/server/settings.go:265 method Server.settingsActionHandler | func (s *Server) settingsActionHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:302 method Server.settingsActionStorage | func (s *Server) settingsActionStorage(w http.ResponseWriter, r *http.Request, user *db.User)
+internal/server/settings.go:426 method Server.settingsActionAppearance | func (s *Server) settingsActionAppearance(w http.ResponseWriter, r *http.Request, user *db.User)
+internal/server/settings.go:560 method Server.settingsActionIndexing | func (s *Server) settingsActionIndexing(w http.ResponseWriter, r *http.Request, user *db.User)
+internal/server/settings.go:574 method Server.settingsActionCompression | func (s *Server) settingsActionCompression(w http.ResponseWriter, r *http.Request, user *db.User)
+internal/server/settings.go:590 method Server.settingsActionEmbed | func (s *Server) settingsActionEmbed(w http.ResponseWriter, r *http.Request, user *db.User)
+internal/server/settings.go:638 method Server.settingsActionPassword | func (s *Server) settingsActionPassword(w http.ResponseWriter, r *http.Request, user *db.User)
+internal/server/settings.go:671 method Server.settingsRemoveLogoHandler | func (s *Server) settingsRemoveLogoHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:702 method Server.addUserHandler | func (s *Server) addUserHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:762 method Server.deleteUserHandler | func (s *Server) deleteUserHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:834 method Server.editUserQuotaHandler | func (s *Server) editUserQuotaHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:878 method Server.settingsPasswordHandler | func (s *Server) settingsPasswordHandler(w http.ResponseWriter, r *http.Request)
+internal/server/settings.go:900 struct testS3Request | type testS3Request struct { DriveID string `json:"drive_id"` Endpoint string `json:"s3_endpoint"` Region string `json:"s3_region"` Bucket string `json:"s3_bucket"` AccessKey strin…
+internal/server/settings.go:911 method Server.adminTestS3Handler | func (s *Server) adminTestS3Handler(w http.ResponseWriter, r *http.Request)
 internal/server/static.go:20 struct cachedStaticAsset | type cachedStaticAsset struct { rawContent []byte singleLineContent []byte gzipContent []byte contentType string etag string isCompressible bool }
 internal/server/static.go:30 method Server.initStaticCache | func (s *Server) initStaticCache()
 internal/server/static.go:132 method Server.staticHandler | func (s *Server) staticHandler(w http.ResponseWriter, r *http.Request)
@@ -531,42 +616,49 @@ internal/server/upload.go:23 const maxTotalChunks | const maxTotalChunks = 10000
 internal/server/upload.go:24 const maxConcurrentUploadsPerUser | const maxConcurrentUploadsPerUser = 5
 internal/server/upload.go:25 const chunkUploadTTL | const chunkUploadTTL = time.Hour
 internal/server/upload.go:26 const defaultChunkSizeMB | const defaultChunkSizeMB = 10
-internal/server/upload.go:27 const defaultMaxBodyBytes | const defaultMaxBodyBytes = 1 << 20
-internal/server/upload.go:28 const maxJSONOrFormBodyBytes | const maxJSONOrFormBodyBytes = 64 << 10
-internal/server/upload.go:29 const maxLogoUploadBytes | const maxLogoUploadBytes = 5 << 20
-internal/server/upload.go:33 struct ChunkUpload | type ChunkUpload struct { mu sync.Mutex ID string StorageKey string OriginalName string CustomName string URLPath string TotalSize int64 TotalChunks int ChunkSize int64 IsPrivate …
-internal/server/upload.go:56 method Server.configuredChunkSizeBytes | func (s *Server) configuredChunkSizeBytes() int64
-internal/server/upload.go:66 method Server.createStagedUpload | func (s *Server) createStagedUpload(ctx context.Context, st storage.Provider, uploadID string, storageKey string, totalSize int64, chunkSize int64) (storage.StagedUpload, error)
-internal/server/upload.go:75 const uploadReadBufferBytes | const uploadReadBufferBytes = 256 << 10
-internal/server/upload.go:77 var uploadReaderPool | var uploadReaderPool = sync.Pool{ New: func() any { return bufio.NewReaderSize(nil, uploadReadBufferBytes) }, }
-internal/server/upload.go:81 struct bufferedBody | type bufferedBody struct { *bufio.Reader io.Closer }
-internal/server/upload.go:88 func bufferUploadBody | func bufferUploadBody(r *http.Request) (release func())
-internal/server/upload.go:100 func isMaxBytesError | func isMaxBytesError(err error) bool
-internal/server/upload.go:105 method Server.uploadHandler | func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request)
-internal/server/upload.go:258 method Server.chunkUploadInitHandler | func (s *Server) chunkUploadInitHandler(w http.ResponseWriter, r *http.Request)
-internal/server/upload.go:422 method Server.chunkUploadHandler | func (s *Server) chunkUploadHandler(w http.ResponseWriter, r *http.Request)
-internal/server/upload.go:604 method Server.chunkUploadCompleteHandler | func (s *Server) chunkUploadCompleteHandler(w http.ResponseWriter, r *http.Request)
-internal/server/upload.go:755 method Server.cleanupExpiredUploads | func (s *Server) cleanupExpiredUploads(now time.Time)
-internal/server/upload.go:782 method Server.runBackgroundJanitor | func (s *Server) runBackgroundJanitor()
+internal/server/upload.go:27 const maxChunkSizeMB | const maxChunkSizeMB = 4096
+internal/server/upload.go:28 const defaultMaxBodyBytes | const defaultMaxBodyBytes = 1 << 20
+internal/server/upload.go:29 const maxJSONOrFormBodyBytes | const maxJSONOrFormBodyBytes = 64 << 10
+internal/server/upload.go:30 const maxLogoUploadBytes | const maxLogoUploadBytes = 5 << 20
+internal/server/upload.go:34 struct ChunkUpload | type ChunkUpload struct { mu sync.Mutex ID string StorageKey string OriginalName string CustomName string URLPath string TotalSize int64 TotalChunks int ChunkSize int64 IsPrivate …
+internal/server/upload.go:58 method Server.configuredChunkSizeBytes | func (s *Server) configuredChunkSizeBytes() int64
+internal/server/upload.go:68 method Server.createStagedUpload | func (s *Server) createStagedUpload(ctx context.Context, st storage.Provider, uploadID string, storageKey string, totalSize int64, chunkSize int64) (storage.StagedUpload, error)
+internal/server/upload.go:77 const uploadReadBufferBytes | const uploadReadBufferBytes = 256 << 10
+internal/server/upload.go:79 var uploadReaderPool | var uploadReaderPool = sync.Pool{ New: func() any { return bufio.NewReaderSize(nil, uploadReadBufferBytes) }, }
+internal/server/upload.go:83 struct bufferedBody | type bufferedBody struct { *bufio.Reader io.Closer }
+internal/server/upload.go:90 func bufferUploadBody | func bufferUploadBody(r *http.Request) (release func())
+internal/server/upload.go:102 func isMaxBytesError | func isMaxBytesError(err error) bool
+internal/server/upload.go:107 method Server.uploadHandler | func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request)
+internal/server/upload.go:265 func uploadFormError | func uploadFormError(w http.ResponseWriter, err error)
+internal/server/upload.go:278 method Server.storageDriveError | func (s *Server) storageDriveError(w http.ResponseWriter, user *db.User, err error, status int)
+internal/server/upload.go:288 func withinQuota | func withinQuota(ctx context.Context, database *sql.DB, user *db.User, size int64) (bool, error)
+internal/server/upload.go:302 method Server.recordUpload | func (s *Server) recordUpload(w http.ResponseWriter, r *http.Request, database *sql.DB, st storage.Provider, user *db.User, f *db.File, explicitURLPath bool) bool
+internal/server/upload.go:339 method Server.chunkUploadInitHandler | func (s *Server) chunkUploadInitHandler(w http.ResponseWriter, r *http.Request)
+internal/server/upload.go:522 method Server.activeUploadsLocked | func (s *Server) activeUploadsLocked(userID int) int
+internal/server/upload.go:532 method Server.chunkUploadHandler | func (s *Server) chunkUploadHandler(w http.ResponseWriter, r *http.Request)
+internal/server/upload.go:705 method Server.chunkUploadCompleteHandler | func (s *Server) chunkUploadCompleteHandler(w http.ResponseWriter, r *http.Request)
+internal/server/upload.go:841 method Server.cleanupExpiredUploads | func (s *Server) cleanupExpiredUploads(now time.Time)
+internal/server/upload.go:868 method Server.runBackgroundJanitor | func (s *Server) runBackgroundJanitor()
 internal/server/validation.go:14 const minPasswordLength | const minPasswordLength = 8
 internal/server/validation.go:15 const maxPasswordLength | const maxPasswordLength = 72
 internal/server/validation.go:16 const minUsernameLength | const minUsernameLength = 3
 internal/server/validation.go:17 const maxUsernameLength | const maxUsernameLength = 32
 internal/server/validation.go:18 const maxURLPathLength | const maxURLPathLength = 128
 internal/server/validation.go:19 const maxCustomNameLen | const maxCustomNameLen = 255
-internal/server/validation.go:22 var allowedThemes | var allowedThemes = map[string]struct{}{ "dark-blue": {}, "dark-green": {}, "dark-red": {}, "dark-orange": {}, "dark-purple": {}, "oled": {}, "light-blue": {}, "light-green": {}, …
-internal/server/validation.go:38 var commonBreachedPasswords | var commonBreachedPasswords = map[string]struct{}{ "password": {}, "password123": {}, "12345678": {}, "123456789": {}, "1234567890": {}, "qwerty123": {}, "qwertyuiop": {}, "admin1…
-internal/server/validation.go:55 func validatePassword | func validatePassword(pw string) error
-internal/server/validation.go:69 func validateUsername | func validateUsername(username string) error
-internal/server/validation.go:87 func isAllowedURLPathChar | func isAllowedURLPathChar(b byte) bool
-internal/server/validation.go:95 func validateURLPath | func validateURLPath(p string) error
-internal/server/validation.go:111 func slugifyURLPath | func slugifyURLPath(input string) string
-internal/server/validation.go:139 func appendRandomURLPathSuffix | func appendRandomURLPathSuffix(base string) string
-internal/server/validation.go:159 func isValidHexColor | func isValidHexColor(s string) bool
-internal/server/validation.go:173 func isValidTheme | func isValidTheme(theme string, allowGlobal bool) bool
-internal/server/validation.go:182 func isValidLanguage | func isValidLanguage(lang string, allowGlobal bool) bool
-internal/server/validation.go:191 func isUniqueConstraintError | func isUniqueConstraintError(err error) bool
-internal/server/validation.go:202 method Server.validateDriveID | func (s *Server) validateDriveID(driveID string) bool
+internal/server/validation.go:21 const maxPasskeyNameLength | const maxPasskeyNameLength = 64
+internal/server/validation.go:24 var allowedThemes | var allowedThemes = map[string]struct{}{ "dark-blue": {}, "dark-green": {}, "dark-red": {}, "dark-orange": {}, "dark-purple": {}, "oled": {}, "light-blue": {}, "light-green": {}, …
+internal/server/validation.go:40 var commonBreachedPasswords | var commonBreachedPasswords = map[string]struct{}{ "password": {}, "password123": {}, "12345678": {}, "123456789": {}, "1234567890": {}, "qwerty123": {}, "qwertyuiop": {}, "admin1…
+internal/server/validation.go:57 func validatePassword | func validatePassword(pw string) error
+internal/server/validation.go:71 func validateUsername | func validateUsername(username string) error
+internal/server/validation.go:89 func isAllowedURLPathChar | func isAllowedURLPathChar(b byte) bool
+internal/server/validation.go:97 func validateURLPath | func validateURLPath(p string) error
+internal/server/validation.go:113 func slugifyURLPath | func slugifyURLPath(input string) string
+internal/server/validation.go:141 func appendRandomURLPathSuffix | func appendRandomURLPathSuffix(base string) string
+internal/server/validation.go:161 func isValidHexColor | func isValidHexColor(s string) bool
+internal/server/validation.go:175 func isValidTheme | func isValidTheme(theme string, allowGlobal bool) bool
+internal/server/validation.go:184 func isValidLanguage | func isValidLanguage(lang string, allowGlobal bool) bool
+internal/server/validation.go:193 func isUniqueConstraintError | func isUniqueConstraintError(err error) bool
+internal/server/validation.go:204 method Server.validateDriveID | func (s *Server) validateDriveID(driveID string) bool
 internal/server/webauthn_config.go:20 func publicSchemeAndHost | func publicSchemeAndHost(cfg *config.Config) (string, string)
 internal/server/webauthn_config.go:38 func publicOrigin | func publicOrigin(cfg *config.Config) string
 internal/server/webauthn_config.go:44 func rpIDFromDomain | func rpIDFromDomain(domain string) string
@@ -583,85 +675,137 @@ internal/server/webauthn_config.go:241 method Server.passkeyStatusFor | func (s 
 internal/server/webauthn_config_test.go:10 func TestNormalizeDomainInput test | func TestNormalizeDomainInput(t *testing.T)
 internal/server/webauthn_config_test.go:30 func TestBuildWebAuthnConfigReverseProxy test | func TestBuildWebAuthnConfigReverseProxy(t *testing.T)
 internal/server/webauthn_config_test.go:41 func TestDetectAccessProxyHeaders test | func TestDetectAccessProxyHeaders(t *testing.T)
+internal/storage/encrypt.go:31 const SegmentSize | const SegmentSize = 64 << 10
+internal/storage/encrypt.go:32 const segmentNonce | const segmentNonce = 12
+internal/storage/encrypt.go:33 const segmentTag | const segmentTag = 16
+internal/storage/encrypt.go:34 const segmentOverhead | const segmentOverhead = segmentNonce + segmentTag
+internal/storage/encrypt.go:35 const segmentAAD | const segmentAAD = "fileline-segment-v1"
+internal/storage/encrypt.go:36 const nonceKeyInfo | const nonceKeyInfo = "fileline segment nonce v1"
+internal/storage/encrypt.go:39 const FileKeySize | const FileKeySize = 32
+internal/storage/encrypt.go:43 var ErrCorrupted | var ErrCorrupted = errors.New("storage: encrypted object is damaged or was modified")
+internal/storage/encrypt.go:46 func EncryptedSize | func EncryptedSize(n int64) int64
+internal/storage/encrypt.go:54 struct FileCipher | type FileCipher struct { aead cipher.AEAD nonceKey []byte }
+internal/storage/encrypt.go:60 func NewFileCipher | func NewFileCipher(key []byte) (*FileCipher, error)
+internal/storage/encrypt.go:79 func segmentAdditionalData | func segmentAdditionalData(segment int64) []byte
+internal/storage/encrypt.go:85 method FileCipher.Encrypt | func (c *FileCipher) Encrypt(r io.Reader, first int64) io.Reader
+internal/storage/encrypt.go:89 struct encryptReader | type encryptReader struct { c *FileCipher src io.Reader mac hash.Hash segment int64 plain []byte sealed []byte pos int err error }
+internal/storage/encrypt.go:100 method encryptReader.Read | func (e *encryptReader) Read(p []byte) (int, error)
+internal/storage/encrypt.go:114 method encryptReader.next | func (e *encryptReader) next() error
+internal/storage/encrypt.go:146 type openAtFunc | type openAtFunc func(offset int64) (io.ReadCloser, error)
+internal/storage/encrypt.go:150 func OpenDecrypted | func OpenDecrypted(ctx context.Context, p Provider, key string, c *FileCipher, size int64) (io.ReadSeekCloser, error)
+internal/storage/encrypt.go:211 struct decryptReader | type decryptReader struct { c *FileCipher openAt openAtFunc closer io.Closer size int64 pos int64 src io.ReadCloser nextSeg int64 // segment src delivers next buf []byte plain []b…
+internal/storage/encrypt.go:225 method decryptReader.Read | func (d *decryptReader) Read(p []byte) (int, error)
+internal/storage/encrypt.go:243 method decryptReader.load | func (d *decryptReader) load(segment int64) error
+internal/storage/encrypt.go:272 method decryptReader.closeSource | func (d *decryptReader) closeSource()
+internal/storage/encrypt.go:279 method decryptReader.Seek | func (d *decryptReader) Seek(offset int64, whence int) (int64, error)
+internal/storage/encrypt.go:296 method decryptReader.Close | func (d *decryptReader) Close() error
+internal/storage/encrypt.go:306 struct encryptedStagedUpload | type encryptedStagedUpload struct { StagedUpload c *FileCipher }
+internal/storage/encrypt.go:312 func NewEncryptedStagedUpload | func NewEncryptedStagedUpload(inner StagedUpload, c *FileCipher) StagedUpload
+internal/storage/encrypt.go:317 method encryptedStagedUpload.WriteChunk | func (u *encryptedStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (int64, error)
+internal/storage/encrypt.go:326 method encryptedStagedUpload.Commit | func (u *encryptedStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error
+internal/storage/encrypt_test.go:17 struct memProvider test | type memProvider struct { objects map[string][]byte ranges []string }
+internal/storage/encrypt_test.go:22 method memProvider.Save test | func (m *memProvider) Save(_ context.Context, key string, r io.Reader) error
+internal/storage/encrypt_test.go:27 method memProvider.Get test | func (m *memProvider) Get(_ context.Context, key string) (io.ReadCloser, error)
+internal/storage/encrypt_test.go:30 method memProvider.Delete test | func (m *memProvider) Delete(_ context.Context, key string) error
+internal/storage/encrypt_test.go:31 method memProvider.Head test | func (m *memProvider) Head(_ context.Context, key string) (*RangedObject, error)
+internal/storage/encrypt_test.go:34 method memProvider.GetRange test | func (m *memProvider) GetRange(_ context.Context, key, rng string) (*RangedObject, error)
+internal/storage/encrypt_test.go:44 func testLocal test | func testLocal(t *testing.T, dir string) *LocalProvider
+internal/storage/encrypt_test.go:53 func testCipher test | func testCipher(t *testing.T, fill byte) *FileCipher
+internal/storage/encrypt_test.go:62 func randomBytes test | func randomBytes(n int) []byte
+internal/storage/encrypt_test.go:69 func TestEncryptedRoundTripAndRanges test | func TestEncryptedRoundTripAndRanges(t *testing.T)
+internal/storage/encrypt_test.go:121 func TestEncryptedTamperingIsDetected test | func TestEncryptedTamperingIsDetected(t *testing.T)
+internal/storage/encrypt_test.go:155 func TestEncryptNonces test | func TestEncryptNonces(t *testing.T)
+internal/storage/encrypt_test.go:176 struct failingReader test | type failingReader struct{ data io.Reader }
+internal/storage/encrypt_test.go:178 method failingReader.Read test | func (f failingReader) Read(p []byte) (int, error)
+internal/storage/encrypt_test.go:186 func TestEncryptPassesOnReadErrors test | func TestEncryptPassesOnReadErrors(t *testing.T)
+internal/storage/encrypt_test.go:193 func TestEncryptedStagedUploadOutOfOrder test | func TestEncryptedStagedUploadOutOfOrder(t *testing.T)
+internal/storage/encrypt_test.go:235 func TestRemoveStaleUploads test | func TestRemoveStaleUploads(t *testing.T)
 internal/storage/perf_test.go:19 func TestWriteAtFrom test | func TestWriteAtFrom(t *testing.T)
 internal/storage/perf_test.go:51 func TestS3MultipartDeclaresPartSizes test | func TestS3MultipartDeclaresPartSizes(t *testing.T)
-internal/storage/storage.go:30 var ErrInvalidKey | var ErrInvalidKey = errors.New("storage: invalid key")
-internal/storage/storage.go:33 interface Provider | type Provider interface { Save(ctx context.Context, key string, reader io.Reader) error Get(ctx context.Context, key string) (io.ReadCloser, error) Delete(ctx context.Context, key…
-internal/storage/storage.go:34 method Provider.Save | Save(ctx context.Context, key string, reader io.Reader) error
-internal/storage/storage.go:35 method Provider.Get | Get(ctx context.Context, key string) (io.ReadCloser, error)
-internal/storage/storage.go:36 method Provider.Delete | Delete(ctx context.Context, key string) error
-internal/storage/storage.go:41 interface StagedProvider | type StagedProvider interface { Provider CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error) }
-internal/storage/storage.go:43 method StagedProvider.CreateStaged | CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error)
-internal/storage/storage.go:47 interface StagedUpload | type StagedUpload interface { // WriteChunk streams chunk content into the staged target at byte offset up to maxBytes. // Implementations must support concurrent calls for non-ov…
-internal/storage/storage.go:50 method StagedUpload.WriteChunk | WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (written int64, err error)
-internal/storage/storage.go:52 method StagedUpload.Commit | Commit(ctx context.Context, storageKey string, expectedSize int64) error
-internal/storage/storage.go:54 method StagedUpload.Abort | Abort(ctx context.Context) error
-internal/storage/storage.go:59 interface SeekableProvider | type SeekableProvider interface { Provider Open(ctx context.Context, key string) (io.ReadSeekCloser, error) }
-internal/storage/storage.go:61 method SeekableProvider.Open | Open(ctx context.Context, key string) (io.ReadSeekCloser, error)
-internal/storage/storage.go:65 struct RangedObject | type RangedObject struct { Body io.ReadCloser ContentLength int64 ContentRange string ETag string LastModified *s3ObjectTime IsPartial bool }
-internal/storage/storage.go:74 type s3ObjectTime | type s3ObjectTime = int64
-internal/storage/storage.go:78 interface RangeProvider | type RangeProvider interface { Provider GetRange(ctx context.Context, key string, rangeHeader string) (*RangedObject, error) Head(ctx context.Context, key string) (*RangedObject, …
-internal/storage/storage.go:80 method RangeProvider.GetRange | GetRange(ctx context.Context, key string, rangeHeader string) (*RangedObject, error)
-internal/storage/storage.go:81 method RangeProvider.Head | Head(ctx context.Context, key string) (*RangedObject, error)
-internal/storage/storage.go:85 struct StorageItem | type StorageItem struct { Key string Size int64 }
-internal/storage/storage.go:92 interface ListableProvider | type ListableProvider interface { Provider List(ctx context.Context) ([]StorageItem, error) Rename(ctx context.Context, oldKey string, newKey string) error }
-internal/storage/storage.go:94 method ListableProvider.List | List(ctx context.Context) ([]StorageItem, error)
-internal/storage/storage.go:95 method ListableProvider.Rename | Rename(ctx context.Context, oldKey string, newKey string) error
-internal/storage/storage.go:99 struct LocalProvider | type LocalProvider struct { basePath string }
-internal/storage/storage.go:104 func NewLocalProvider | func NewLocalProvider(basePath string) (*LocalProvider, error)
-internal/storage/storage.go:112 func validateLocalKey | func validateLocalKey(key string) error
-internal/storage/storage.go:120 method LocalProvider.openRoot | func (p *LocalProvider) openRoot(key string) (*os.Root, error)
-internal/storage/storage.go:127 method LocalProvider.Save | func (p *LocalProvider) Save(ctx context.Context, key string, reader io.Reader) error
-internal/storage/storage.go:152 method LocalProvider.Open | func (p *LocalProvider) Open(ctx context.Context, key string) (io.ReadSeekCloser, error)
-internal/storage/storage.go:165 method LocalProvider.Get | func (p *LocalProvider) Get(ctx context.Context, key string) (io.ReadCloser, error)
-internal/storage/storage.go:169 method LocalProvider.Delete | func (p *LocalProvider) Delete(ctx context.Context, key string) error
-internal/storage/storage.go:183 method LocalProvider.List | func (p *LocalProvider) List(ctx context.Context) ([]StorageItem, error)
-internal/storage/storage.go:210 method LocalProvider.Rename | func (p *LocalProvider) Rename(ctx context.Context, oldKey string, newKey string) error
-internal/storage/storage.go:225 var copyBufPool | var copyBufPool = sync.Pool{ New: func() any { b := make([]byte, 256*1024) return &b }, }
-internal/storage/storage.go:235 func writeAtFrom | func writeAtFrom(ctx context.Context, f *os.File, offset int64, r io.Reader, maxBytes int64) (int64, error)
-internal/storage/storage.go:271 method LocalProvider.CreateStaged | func (p *LocalProvider) CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error)
-internal/storage/storage.go:301 struct localStagedUpload | type localStagedUpload struct { mu sync.Mutex cond *sync.Cond root *os.Root file *os.File tempName string totalSize int64 closed bool active int }
-internal/storage/storage.go:312 method localStagedUpload.WriteChunk | func (l *localStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (int64, error)
-internal/storage/storage.go:331 method localStagedUpload.Commit | func (l *localStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error
-internal/storage/storage.go:382 method localStagedUpload.Abort | func (l *localStagedUpload) Abort(ctx context.Context) error
-internal/storage/storage.go:405 struct DiskFallbackStagedUpload | type DiskFallbackStagedUpload struct { mu sync.Mutex cond *sync.Cond tempFile *os.File tempPath string totalSize int64 targetProv Provider closed bool active int }
-internal/storage/storage.go:416 func NewDiskFallbackStagedUpload | func NewDiskFallbackStagedUpload(tempDir string, uploadID string, storageKey string, totalSize int64, targetProv Provider) (*DiskFallbackStagedUpload, error)
-internal/storage/storage.go:438 method DiskFallbackStagedUpload.WriteChunk | func (d *DiskFallbackStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (int64, error)
-internal/storage/storage.go:457 method DiskFallbackStagedUpload.Commit | func (d *DiskFallbackStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error
-internal/storage/storage.go:488 method DiskFallbackStagedUpload.Abort | func (d *DiskFallbackStagedUpload) Abort(ctx context.Context) error
-internal/storage/storage.go:506 struct S3Provider | type S3Provider struct { client *s3.Client presign *s3.PresignClient bucket string mode string }
-internal/storage/storage.go:515 interface PresignProvider | type PresignProvider interface { // RedirectPublicEnabled reports whether public files should be redirected to presigned URLs. RedirectPublicEnabled() bool PresignGet(ctx context.…
-internal/storage/storage.go:517 method PresignProvider.RedirectPublicEnabled | RedirectPublicEnabled() bool
-internal/storage/storage.go:518 method PresignProvider.PresignGet | PresignGet(ctx context.Context, key string, expires time.Duration, contentType, contentDisposition string) (string, error)
-internal/storage/storage.go:522 method S3Provider.RedirectPublicEnabled | func (p *S3Provider) RedirectPublicEnabled() bool
-internal/storage/storage.go:527 method S3Provider.PresignGet | func (p *S3Provider) PresignGet(ctx context.Context, key string, expires time.Duration, contentType, contentDisposition string) (string, error)
-internal/storage/storage.go:546 func publicEndpointParts | func publicEndpointParts(raw, defaultProto string) (host, proto string)
-internal/storage/storage.go:557 const s3OperationTimeout | const s3OperationTimeout = 15 * time.Minute
-internal/storage/storage.go:559 func cleanS3Endpoint | func cleanS3Endpoint(endpoint string) string
-internal/storage/storage.go:566 func validateS3Endpoint | func validateS3Endpoint(endpoint string) error
-internal/storage/storage.go:581 func buildS3Client | func buildS3Client(ctx context.Context, endpoint, region, bucket, accessKey, secretKey, protocol string, skipSSLVerify bool) (*s3.Client, error)
-internal/storage/storage.go:640 func s3Context | func s3Context(ctx context.Context) (context.Context, context.CancelFunc)
-internal/storage/storage.go:645 func NewS3Provider | func NewS3Provider(ctx context.Context, cfg *fileline_config.Config) (*S3Provider, error)
-internal/storage/storage.go:665 func NewS3ProviderFromDrive | func NewS3ProviderFromDrive(ctx context.Context, drive fileline_config.Drive) (*S3Provider, error)
-internal/storage/storage.go:698 method S3Provider.Save | func (p *S3Provider) Save(ctx context.Context, key string, reader io.Reader) error
-internal/storage/storage.go:707 method S3Provider.Get | func (p *S3Provider) Get(ctx context.Context, key string) (io.ReadCloser, error)
-internal/storage/storage.go:718 method S3Provider.GetRange | func (p *S3Provider) GetRange(ctx context.Context, key string, rangeHeader string) (*RangedObject, error)
-internal/storage/storage.go:746 method S3Provider.Head | func (p *S3Provider) Head(ctx context.Context, key string) (*RangedObject, error)
-internal/storage/storage.go:764 method S3Provider.Delete | func (p *S3Provider) Delete(ctx context.Context, key string) error
-internal/storage/storage.go:773 method S3Provider.List | func (p *S3Provider) List(ctx context.Context) ([]StorageItem, error)
-internal/storage/storage.go:811 method S3Provider.Rename | func (p *S3Provider) Rename(ctx context.Context, oldKey string, newKey string) error
-internal/storage/storage.go:835 method S3Provider.CreateStaged | func (p *S3Provider) CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error)
-internal/storage/storage.go:867 struct s3MultipartStagedUpload | type s3MultipartStagedUpload struct { mu sync.Mutex cond *sync.Cond client *s3.Client bucket string key string uploadID string totalSize int64 chunkSize int64 parts map[int]string…
-internal/storage/storage.go:881 struct s3CountingReader | type s3CountingReader struct { r io.Reader n int64 }
-internal/storage/storage.go:886 method s3CountingReader.Read | func (cr *s3CountingReader) Read(p []byte) (int, error)
-internal/storage/storage.go:892 method s3MultipartStagedUpload.WriteChunk | func (s *s3MultipartStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (int64, error)
-internal/storage/storage.go:939 method s3MultipartStagedUpload.Commit | func (s *s3MultipartStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error
-internal/storage/storage.go:981 method s3MultipartStagedUpload.abortLocked | func (s *s3MultipartStagedUpload) abortLocked(ctx context.Context) error
-internal/storage/storage.go:992 method s3MultipartStagedUpload.Abort | func (s *s3MultipartStagedUpload) Abort(ctx context.Context) error
-internal/storage/storage.go:1006 func NewProvider | func NewProvider(ctx context.Context, cfg *fileline_config.Config) (Provider, error)
-internal/storage/storage.go:1018 func NewProviderFromDrive | func NewProviderFromDrive(ctx context.Context, drive fileline_config.Drive) (Provider, error)
-internal/storage/storage.go:1030 func TestS3Connection | func TestS3Connection(ctx context.Context, endpoint, region, bucket, accessKey, secretKey, protocol string, skipSSLVerify bool) error
-internal/storage/storage.go:1064 method S3Provider.TestConnection | func (p *S3Provider) TestConnection(ctx context.Context) error
+internal/storage/storage.go:31 var ErrInvalidKey | var ErrInvalidKey = errors.New("storage: invalid key")
+internal/storage/storage.go:34 interface Provider | type Provider interface { Save(ctx context.Context, key string, reader io.Reader) error Get(ctx context.Context, key string) (io.ReadCloser, error) Delete(ctx context.Context, key…
+internal/storage/storage.go:35 method Provider.Save | Save(ctx context.Context, key string, reader io.Reader) error
+internal/storage/storage.go:36 method Provider.Get | Get(ctx context.Context, key string) (io.ReadCloser, error)
+internal/storage/storage.go:37 method Provider.Delete | Delete(ctx context.Context, key string) error
+internal/storage/storage.go:42 interface StagedProvider | type StagedProvider interface { Provider CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error) }
+internal/storage/storage.go:44 method StagedProvider.CreateStaged | CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error)
+internal/storage/storage.go:48 interface StagedUpload | type StagedUpload interface { // WriteChunk streams chunk content into the staged target at byte offset up to maxBytes. // Implementations must support concurrent calls for non-ov…
+internal/storage/storage.go:51 method StagedUpload.WriteChunk | WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (written int64, err error)
+internal/storage/storage.go:53 method StagedUpload.Commit | Commit(ctx context.Context, storageKey string, expectedSize int64) error
+internal/storage/storage.go:55 method StagedUpload.Abort | Abort(ctx context.Context) error
+internal/storage/storage.go:60 interface SeekableProvider | type SeekableProvider interface { Provider Open(ctx context.Context, key string) (io.ReadSeekCloser, error) }
+internal/storage/storage.go:62 method SeekableProvider.Open | Open(ctx context.Context, key string) (io.ReadSeekCloser, error)
+internal/storage/storage.go:66 struct RangedObject | type RangedObject struct { Body io.ReadCloser ContentLength int64 ContentRange string ETag string LastModified *s3ObjectTime IsPartial bool }
+internal/storage/storage.go:75 type s3ObjectTime | type s3ObjectTime = int64
+internal/storage/storage.go:79 interface RangeProvider | type RangeProvider interface { Provider GetRange(ctx context.Context, key string, rangeHeader string) (*RangedObject, error) Head(ctx context.Context, key string) (*RangedObject, …
+internal/storage/storage.go:81 method RangeProvider.GetRange | GetRange(ctx context.Context, key string, rangeHeader string) (*RangedObject, error)
+internal/storage/storage.go:82 method RangeProvider.Head | Head(ctx context.Context, key string) (*RangedObject, error)
+internal/storage/storage.go:86 struct StorageItem | type StorageItem struct { Key string Size int64 }
+internal/storage/storage.go:93 interface ListableProvider | type ListableProvider interface { Provider List(ctx context.Context) ([]StorageItem, error) Rename(ctx context.Context, oldKey string, newKey string) error }
+internal/storage/storage.go:95 method ListableProvider.List | List(ctx context.Context) ([]StorageItem, error)
+internal/storage/storage.go:96 method ListableProvider.Rename | Rename(ctx context.Context, oldKey string, newKey string) error
+internal/storage/storage.go:100 struct LocalProvider | type LocalProvider struct { basePath string }
+internal/storage/storage.go:105 func NewLocalProvider | func NewLocalProvider(basePath string) (*LocalProvider, error)
+internal/storage/storage.go:113 func validateLocalKey | func validateLocalKey(key string) error
+internal/storage/storage.go:121 method LocalProvider.openRoot | func (p *LocalProvider) openRoot(key string) (*os.Root, error)
+internal/storage/storage.go:128 method LocalProvider.Save | func (p *LocalProvider) Save(ctx context.Context, key string, reader io.Reader) error
+internal/storage/storage.go:153 method LocalProvider.Open | func (p *LocalProvider) Open(ctx context.Context, key string) (io.ReadSeekCloser, error)
+internal/storage/storage.go:166 method LocalProvider.Get | func (p *LocalProvider) Get(ctx context.Context, key string) (io.ReadCloser, error)
+internal/storage/storage.go:170 method LocalProvider.Delete | func (p *LocalProvider) Delete(ctx context.Context, key string) error
+internal/storage/storage.go:184 method LocalProvider.List | func (p *LocalProvider) List(ctx context.Context) ([]StorageItem, error)
+internal/storage/storage.go:211 method LocalProvider.Rename | func (p *LocalProvider) Rename(ctx context.Context, oldKey string, newKey string) error
+internal/storage/storage.go:226 var copyBufPool | var copyBufPool = sync.Pool{ New: func() any { b := make([]byte, 256*1024) return &b }, }
+internal/storage/storage.go:236 func writeAtFrom | func writeAtFrom(ctx context.Context, f *os.File, offset int64, r io.Reader, maxBytes int64) (int64, error)
+internal/storage/storage.go:273 const stagedPrefix | const stagedPrefix = ".tmp_upload_"
+internal/storage/storage.go:274 const fallbackPrefix | const fallbackPrefix = ".tmp_fallback_"
+internal/storage/storage.go:278 interface StaleCleaner | type StaleCleaner interface { RemoveStaleUploads(maxAge time.Duration) int }
+internal/storage/storage.go:279 method StaleCleaner.RemoveStaleUploads | RemoveStaleUploads(maxAge time.Duration) int
+internal/storage/storage.go:283 method LocalProvider.RemoveStaleUploads | func (p *LocalProvider) RemoveStaleUploads(maxAge time.Duration) int
+internal/storage/storage.go:289 func RemoveStaleFiles | func RemoveStaleFiles(dir string, maxAge time.Duration, prefixes ...string) int
+internal/storage/storage.go:315 func StaleChunkPrefixes | func StaleChunkPrefixes() []string
+internal/storage/storage.go:317 method LocalProvider.CreateStaged | func (p *LocalProvider) CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error)
+internal/storage/storage.go:347 struct localStagedUpload | type localStagedUpload struct { mu sync.Mutex cond *sync.Cond root *os.Root file *os.File tempName string totalSize int64 closed bool active int }
+internal/storage/storage.go:358 method localStagedUpload.WriteChunk | func (l *localStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (int64, error)
+internal/storage/storage.go:377 method localStagedUpload.Commit | func (l *localStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error
+internal/storage/storage.go:428 method localStagedUpload.Abort | func (l *localStagedUpload) Abort(ctx context.Context) error
+internal/storage/storage.go:451 struct DiskFallbackStagedUpload | type DiskFallbackStagedUpload struct { mu sync.Mutex cond *sync.Cond tempFile *os.File tempPath string totalSize int64 targetProv Provider closed bool active int }
+internal/storage/storage.go:462 func NewDiskFallbackStagedUpload | func NewDiskFallbackStagedUpload(tempDir string, uploadID string, storageKey string, totalSize int64, targetProv Provider) (*DiskFallbackStagedUpload, error)
+internal/storage/storage.go:484 method DiskFallbackStagedUpload.WriteChunk | func (d *DiskFallbackStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (int64, error)
+internal/storage/storage.go:503 method DiskFallbackStagedUpload.Commit | func (d *DiskFallbackStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error
+internal/storage/storage.go:534 method DiskFallbackStagedUpload.Abort | func (d *DiskFallbackStagedUpload) Abort(ctx context.Context) error
+internal/storage/storage.go:552 struct S3Provider | type S3Provider struct { client *s3.Client presign *s3.PresignClient bucket string mode string }
+internal/storage/storage.go:561 interface PresignProvider | type PresignProvider interface { // RedirectPublicEnabled reports whether public files should be redirected to presigned URLs. RedirectPublicEnabled() bool PresignGet(ctx context.…
+internal/storage/storage.go:563 method PresignProvider.RedirectPublicEnabled | RedirectPublicEnabled() bool
+internal/storage/storage.go:564 method PresignProvider.PresignGet | PresignGet(ctx context.Context, key string, expires time.Duration, contentType, contentDisposition string) (string, error)
+internal/storage/storage.go:568 method S3Provider.RedirectPublicEnabled | func (p *S3Provider) RedirectPublicEnabled() bool
+internal/storage/storage.go:573 method S3Provider.PresignGet | func (p *S3Provider) PresignGet(ctx context.Context, key string, expires time.Duration, contentType, contentDisposition string) (string, error)
+internal/storage/storage.go:592 func publicEndpointParts | func publicEndpointParts(raw, defaultProto string) (host, proto string)
+internal/storage/storage.go:603 const s3OperationTimeout | const s3OperationTimeout = 15 * time.Minute
+internal/storage/storage.go:605 func cleanS3Endpoint | func cleanS3Endpoint(endpoint string) string
+internal/storage/storage.go:612 func validateS3Endpoint | func validateS3Endpoint(endpoint string) error
+internal/storage/storage.go:627 func buildS3Client | func buildS3Client(ctx context.Context, endpoint, region, bucket, accessKey, secretKey, protocol string, skipSSLVerify bool) (*s3.Client, error)
+internal/storage/storage.go:686 func s3Context | func s3Context(ctx context.Context) (context.Context, context.CancelFunc)
+internal/storage/storage.go:691 func NewS3Provider | func NewS3Provider(ctx context.Context, cfg *fileline_config.Config) (*S3Provider, error)
+internal/storage/storage.go:711 func NewS3ProviderFromDrive | func NewS3ProviderFromDrive(ctx context.Context, drive fileline_config.Drive) (*S3Provider, error)
+internal/storage/storage.go:744 method S3Provider.Save | func (p *S3Provider) Save(ctx context.Context, key string, reader io.Reader) error
+internal/storage/storage.go:753 method S3Provider.Get | func (p *S3Provider) Get(ctx context.Context, key string) (io.ReadCloser, error)
+internal/storage/storage.go:764 method S3Provider.GetRange | func (p *S3Provider) GetRange(ctx context.Context, key string, rangeHeader string) (*RangedObject, error)
+internal/storage/storage.go:792 method S3Provider.Head | func (p *S3Provider) Head(ctx context.Context, key string) (*RangedObject, error)
+internal/storage/storage.go:810 method S3Provider.Delete | func (p *S3Provider) Delete(ctx context.Context, key string) error
+internal/storage/storage.go:819 method S3Provider.List | func (p *S3Provider) List(ctx context.Context) ([]StorageItem, error)
+internal/storage/storage.go:857 method S3Provider.Rename | func (p *S3Provider) Rename(ctx context.Context, oldKey string, newKey string) error
+internal/storage/storage.go:881 method S3Provider.CreateStaged | func (p *S3Provider) CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error)
+internal/storage/storage.go:913 struct s3MultipartStagedUpload | type s3MultipartStagedUpload struct { mu sync.Mutex cond *sync.Cond client *s3.Client bucket string key string uploadID string totalSize int64 chunkSize int64 parts map[int]string…
+internal/storage/storage.go:927 struct s3CountingReader | type s3CountingReader struct { r io.Reader n int64 }
+internal/storage/storage.go:932 method s3CountingReader.Read | func (cr *s3CountingReader) Read(p []byte) (int, error)
+internal/storage/storage.go:938 method s3MultipartStagedUpload.WriteChunk | func (s *s3MultipartStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offset int64, r io.Reader, maxBytes int64) (int64, error)
+internal/storage/storage.go:985 method s3MultipartStagedUpload.Commit | func (s *s3MultipartStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error
+internal/storage/storage.go:1027 method s3MultipartStagedUpload.abortLocked | func (s *s3MultipartStagedUpload) abortLocked(ctx context.Context) error
+internal/storage/storage.go:1038 method s3MultipartStagedUpload.Abort | func (s *s3MultipartStagedUpload) Abort(ctx context.Context) error
+internal/storage/storage.go:1052 func NewProvider | func NewProvider(ctx context.Context, cfg *fileline_config.Config) (Provider, error)
+internal/storage/storage.go:1064 func NewProviderFromDrive | func NewProviderFromDrive(ctx context.Context, drive fileline_config.Drive) (Provider, error)
+internal/storage/storage.go:1076 func TestS3Connection | func TestS3Connection(ctx context.Context, endpoint, region, bucket, accessKey, secretKey, protocol string, skipSSLVerify bool) error
+internal/storage/storage.go:1110 method S3Provider.TestConnection | func (p *S3Provider) TestConnection(ctx context.Context) error
 internal/storage/storage_test.go:19 struct blockingReader test | type blockingReader struct { started chan<- struct{} release <-chan struct{} sent bool }
 internal/storage/storage_test.go:25 method blockingReader.Read test | func (r *blockingReader) Read(p []byte) (int, error)
 internal/storage/storage_test.go:36 func TestLocalStagedCommitWaitsForActiveWriter test | func TestLocalStagedCommitWaitsForActiveWriter(t *testing.T)
@@ -678,9 +822,10 @@ internal/translations/i18n.go:30 func Load | func Load() error
 internal/translations/i18n.go:60 func loaded | func loaded() map[string]map[string]interface{}
 internal/translations/i18n.go:68 func Get | func Get(lang string) map[string]interface{}
 internal/translations/i18n.go:80 func GetString | func GetString(lang, key string) string
-internal/translations/i18n.go:91 var LanguageNames | var LanguageNames = map[string]string{ "en": "English", "pl": "Polski", "cz": "Čeština", "sk": "Slovenčina", "de": "Deutsch", "nl": "Nederlands", "it": "Italiano", "fr": "Français…
-internal/translations/i18n.go:104 func IsAvailable | func IsAvailable(lang string) bool
-internal/translations/i18n.go:110 func AvailableLanguages | func AvailableLanguages() []string
+internal/translations/i18n.go:91 func Has | func Has(key string) bool
+internal/translations/i18n.go:97 var LanguageNames | var LanguageNames = map[string]string{ "en": "English", "pl": "Polski", "cz": "Čeština", "sk": "Slovenčina", "de": "Deutsch", "nl": "Nederlands", "it": "Italiano", "fr": "Français…
+internal/translations/i18n.go:110 func IsAvailable | func IsAvailable(lang string) bool
+internal/translations/i18n.go:116 func AvailableLanguages | func AvailableLanguages() []string
 internal/translations/i18n_test.go:8 func TestTranslationsLoad test | func TestTranslationsLoad(t *testing.T)
 internal/translations/i18n_test.go:41 func TestGetString test | func TestGetString(t *testing.T)
 internal/translations/i18n_test.go:62 func TestFSAndAvailableLanguages test | func TestFSAndAvailableLanguages(t *testing.T)

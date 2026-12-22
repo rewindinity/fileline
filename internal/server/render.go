@@ -300,6 +300,14 @@ func (s *Server) dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func isLogoFileName(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".svg":
+		return filepath.Base(name) == name
+	}
+	return false
+}
+
 func (s *Server) logoHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	customLogo := s.cfg.CustomLogo
@@ -311,8 +319,9 @@ func (s *Server) logoHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
 
 	if customLogo != "" && customLogo != "/static/logo.svg" {
+		// The directory also holds config.json and the database: only ever serve an image from it.
 		cleanLogo := filepath.Base(filepath.Clean(customLogo))
-		if cleanLogo != "." && cleanLogo != "/" && !strings.Contains(cleanLogo, "..") {
+		if isLogoFileName(cleanLogo) {
 			logoPath := filepath.Join("data", cleanLogo)
 			if fi, err := os.Stat(logoPath); err == nil {
 				w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, fi.ModTime().UnixNano(), fi.Size()))

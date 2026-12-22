@@ -36,8 +36,8 @@ A user can have 5 uploads in progress; unfinished uploads expire after an hour. 
 ### `POST /api/upload/chunk`
 
 `multipart/form-data` with the fields `upload_id`, `chunk_index` (0-based) and the part `chunk`
-(send the two fields before `chunk`, or pass them as query parameters). A chunk may not be larger than
-the chunk size (`413`/`400`). Answer: `{"success": true}`. Sending the same index again replaces
+(send the two fields before `chunk`, or pass them as query parameters). Every chunk must have exactly the
+chunk size, the last one the rest of the file (`413`/`400` otherwise). Answer: `{"success": true}`. Sending the same index again replaces
 it, so a failed chunk can be retried. Chunks can be sent in any order and in parallel; the browser
 sends up to three at a time on fast connections.
 

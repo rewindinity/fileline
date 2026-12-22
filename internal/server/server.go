@@ -51,6 +51,7 @@ type Server struct {
 	webAuthnTempStore ttlStore[string, webauthn.SessionData] // sessionID -> webauthn.SessionData
 	login2FAStore     ttlStore[string, any]                  // sessionID -> *twoFASession (or string in legacy tests)
 	login2FAMu        sync.Mutex
+	quotaLocks        [64]sync.Mutex           // serialize quota check and insert per user
 	recoveryCodeStore ttlStore[string, string] // username -> string (newly generated recovery code to display)
 	authLimiter       *authRateLimiter
 	chunkMu           sync.RWMutex
@@ -95,7 +96,6 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 		readsFlushCh:      make(chan chan struct{}, 16),
 		stopCh:            make(chan struct{}),
 	}
-	go s.runBackgroundJanitor()
 	s.readsWg.Add(1)
 	go s.runReadBatchWriter()
 	if database != nil {
@@ -160,6 +160,7 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 	s.reloadWebAuthnLocked()
 
 	s.initStaticCache()
+	go s.runBackgroundJanitor()
 
 	s.httpServer = &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
@@ -386,6 +387,8 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Content-Security-Policy", defaultAppCSP)
+		// Pages and API answers contain private data; handlers of public content set their own value.
+		h.Set("Cache-Control", "no-store")
 		if hsts {
 			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 		}
@@ -455,19 +458,23 @@ func isPrivateOrLocalHost(host string) bool {
 	return false
 }
 
+// serverTLSConfig is used when FileLine terminates TLS itself. CurvePreferences stays unset on purpose:
+// Go's defaults then offer the hybrid post-quantum key exchanges (X25519MLKEM768 and others) to clients
+// that support them and X25519 or P-256 to the rest. Listing curves here would turn that off.
+func serverTLSConfig() *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS12}
+}
+
 // Start begins listening for HTTP requests.
 func (s *Server) Start() error {
+	if s.cfg.ReverseProxy && len(s.cfg.TrustedProxies) == 0 {
+		logger.Warn("reverse_proxy is on but trusted_proxies is empty: every visitor seems to come from the proxy's address, so one person's failed logins can block everyone. Set trusted_proxies to the proxy's address.")
+	}
 	if s.cfg.SSL {
 		if s.cfg.SSLCertPath == "" || s.cfg.SSLKeyPath == "" {
 			return fmt.Errorf("SSL is enabled but cert or key path is missing")
 		}
-		s.httpServer.TLSConfig = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			CurvePreferences: []tls.CurveID{
-				tls.CurveP256,
-				tls.X25519,
-			},
-		}
+		s.httpServer.TLSConfig = serverTLSConfig()
 		logger.Info("Server listening on https://localhost:%d", s.cfg.Port)
 		err := s.httpServer.ListenAndServeTLS(s.cfg.SSLCertPath, s.cfg.SSLKeyPath)
 		if err != nil && isPermissionDenied(err) && s.cfg.Port < 1024 {
@@ -621,6 +628,12 @@ func (s *Server) runReadBatchWriter() {
 }
 
 func (s *Server) limiter() *authRateLimiter {
+	s.mu.RLock()
+	l := s.authLimiter
+	s.mu.RUnlock()
+	if l != nil {
+		return l
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.authLimiter == nil {
@@ -716,6 +729,7 @@ func (s *Server) initDrives(ctx context.Context) {
 	}
 }
 
+// getProvider locks s.mu itself: calling it with s.mu held deadlocks as soon as a writer is waiting.
 func (s *Server) getProvider(driveID string) storage.Provider {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

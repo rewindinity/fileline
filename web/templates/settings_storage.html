@@ -74,6 +74,20 @@
         </div>
       </div>
 
+      <hr style="border-color: var(--border-color); margin: 2rem 0" />
+
+      <!-- Encryption at rest -->
+      <h3 class="text-muted" style="font-size: 1rem; margin-bottom: 1rem">{{ T .Language "Encryption at Rest" }}</h3>
+      <div class="form-group">
+        <input type="hidden" name="encryption_settings_present" value="1" />
+        <label style="display: flex; align-items: center; gap: 0.5rem">
+          <input type="checkbox" id="encrypt_files" name="encrypt_files" style="width: auto" {{if .Config.EncryptFiles}}checked{{end}} {{if and (not .HasDataKey) (not .Config.EncryptFiles)}}disabled{{end}} />
+          {{ T .Language "Encrypt newly uploaded files" }}
+        </label>
+        <small class="text-muted">{{ T .Language "Files are encrypted before they are written to a drive. Existing and imported files stay as they are. Back up the data key: without it, encrypted files cannot be recovered." }}</small>
+        {{if not .HasDataKey}}<br /><small class="text-muted">{{ T .Language "Encryption needs a data key of at least 32 characters" }} (data_key / FL_DATA_KEY)</small>{{end}}
+      </div>
+
       <!-- Form Submit Action -->
       <button type="submit" class="btn btn-primary" onclick="prepareDrivesJson()">{{ T .Language "Save Storage Config" }}</button>
     </form>

@@ -103,15 +103,18 @@ func main() {
 		logger.Error("Failed to load configuration: %v", err)
 		os.Exit(1)
 	}
-	if cfg.DataKey != "" {
-		db.SetDataKey(cfg.DataKey)
-	}
 	if err := cfg.EnsureJWTKey(configPath); err != nil {
 		logger.Error("Invalid JWT signing key configuration: %v", err)
 		os.Exit(1)
 	}
 	if err := cfg.EnsureDataKey(configPath); err != nil {
 		logger.Error("Invalid data encryption key configuration: %v", err)
+		os.Exit(1)
+	}
+
+	db.SetDataKey(cfg.DataKey)
+	if cfg.EncryptFiles && !db.HasStrongDataKey() {
+		logger.Error("encrypt_files is on, but data_key (FL_DATA_KEY) is missing or shorter than 32 characters")
 		os.Exit(1)
 	}
 
@@ -159,6 +162,9 @@ func main() {
 			os.Exit(1)
 		}
 		logger.Debug("Successfully connected to %s database and migrated", cfg.DBType)
+		if err := db.CheckFileKeys(ctx, database); err != nil {
+			logger.Error("ENCRYPTED FILES CANNOT BE READ: %v. Restore the original data_key (FL_DATA_KEY).", err)
+		}
 	}
 
 	// Initialize Server

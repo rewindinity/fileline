@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"fileline/internal/config"
+	"fileline/internal/logger"
 )
 
 // buildSQLiteDSN appends SQLite pragmas and _txlock=immediate safely even when rawURL already has query parameters.
@@ -86,6 +88,34 @@ func applyPostgresTLS(rawURL string, useTLS bool) string {
 	return rawURL + " sslmode=disable"
 }
 
+var sslModePattern = regexp.MustCompile(`sslmode=([A-Za-z-]+)`)
+
+// requestedSSLMode returns the sslmode written in a PostgreSQL connection string, or "".
+func requestedSSLMode(dsn string) string {
+	if m := sslModePattern.FindStringSubmatch(dsn); m != nil {
+		return strings.ToLower(m[1])
+	}
+	return ""
+}
+
+// restrictSQLiteFile makes the database readable by its owner only: it holds password hashes, passkeys
+// and private file names. SQLite gives its -wal and -shm files the mode of the database. Errors are
+// left to SQLite, which reports an unusable path itself.
+func restrictSQLiteFile(sqliteURL string) {
+	path, query, _ := strings.Cut(strings.TrimPrefix(sqliteURL, "file:"), "?")
+	if path == "" || strings.HasPrefix(path, ":memory:") || strings.Contains(query, "mode=") {
+		return
+	}
+	if f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+		_ = f.Close()
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 != 0 {
+			_ = os.Chmod(p, fi.Mode().Perm()&^0o077)
+		}
+	}
+}
+
 // InitDB initializes the database connection based on provided configuration
 func InitDB(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 	var driver, dsn string
@@ -103,6 +133,12 @@ func InitDB(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 		dsn = buildSQLiteDSN(cfg.SQLiteURL)
 	default:
 		return nil, fmt.Errorf("unsupported database type: %s", cfg.DBType)
+	}
+
+	if cfg.DBType == "sqlite" {
+		restrictSQLiteFile(cfg.SQLiteURL)
+	} else if mode := requestedSSLMode(cfg.PostgresURL); !cfg.PostgresTLS && !cfg.DBTLS && mode != "" && mode != "disable" {
+		logger.Warn("postgres_url asks for sslmode=%s but postgres_tls is off: the database connection is NOT encrypted. Set postgres_tls (FL_POSTGRES_TLS) to true.", mode)
 	}
 
 	db, err := sql.Open(driver, dsn)

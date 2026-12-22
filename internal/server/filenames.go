@@ -17,19 +17,24 @@ const maxFileNameBytes = 255
 
 var errInvalidFileName = errors.New("invalid file name")
 
+// cleanDisplayText removes characters that are invisible or change the direction of text. The latter can
+// make "gpj.exe" look like "exe.jpg" to the person downloading it.
+func cleanDisplayText(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, s))
+}
+
 // sanitizeFileName turns a client-supplied file name into a safe display name.
 func sanitizeFileName(name string) (string, error) {
 	if !utf8.ValidString(name) {
 		return "", errInvalidFileName
 	}
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
-	name = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, name)
-	name = strings.TrimSpace(name)
+	name = cleanDisplayText(name)
 
 	if name == "" || name == "." || name == ".." || name == "/" || len(name) > maxFileNameBytes {
 		return "", errInvalidFileName

@@ -3,7 +3,9 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -15,7 +17,6 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/pquerna/otp/totp"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // formatPasskeysDisplay transforms stored JSON passkeys into a display-friendly slice
@@ -50,8 +51,8 @@ func (s *Server) settingsAccountHandler(w http.ResponseWriter, r *http.Request) 
 	cfg := s.cfg
 	s.mu.RUnlock()
 	passkeysDisplay := formatPasskeysDisplay(user.WebAuthnData)
-	successMsg := r.URL.Query().Get("success")
-	errorMsg := r.URL.Query().Get("error")
+	successMsg := noticeFrom(r, "success")
+	errorMsg := noticeFrom(r, "error")
 	s.renderTemplate(w, r, "settings_account.html", map[string]interface{}{
 		"Title":          "Account Settings",
 		"Username":       username,
@@ -119,9 +120,15 @@ func (s *Server) totpVerifyHandler(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings/account?error=2FA+session+expired", http.StatusFound)
 		return
 	}
-	if !totp.Validate(code, secret) {
+	step, valid := matchTOTPStep(code, secret, time.Now())
+	if !valid {
 		logger.Action("User '%s' entered invalid 2FA code during setup", username)
 		http.Redirect(w, r, "/settings/account?error=Invalid+code", http.StatusFound)
+		return
+	}
+	// Whoever controls a stolen session must not be able to lock the owner out with their own secret.
+	if ok, retry := s.reauthenticate(r, user, r.FormValue("current_password"), ""); !ok {
+		s.reauthFailed(w, r, retry)
 		return
 	}
 
@@ -129,7 +136,12 @@ func (s *Server) totpVerifyHandler(w http.ResponseWriter, r *http.Request) {
 	database := s.db
 	s.mu.RUnlock()
 
-	db.UpdateUserAuthData(r.Context(), database, username, secret, user.WebAuthnData)
+	if err := db.UpdateUserAuthData(r.Context(), database, username, secret, user.WebAuthnData); err != nil {
+		s.internalError(w, r, "Failed to enable 2FA in database", err)
+		return
+	}
+	// The code just used must not work for a login as well.
+	_, _ = db.TryConsumeTOTPStep(r.Context(), database, username, step)
 	s.totpTempStore.Delete(username)
 	s.setJWTCookie(w, username)
 	logger.Action("User '%s' successfully enabled 2FA TOTP", username)
@@ -158,8 +170,11 @@ func (s *Server) totpDisableHandler(w http.ResponseWriter, r *http.Request) {
 	username := user.Username
 	code := r.FormValue("code")
 
-	if !totp.Validate(code, user.TOTPSecret) {
-		logger.Action("User '%s' entered invalid 2FA code when attempting to disable 2FA", username)
+	if ok, retry := s.reauthenticate(r, user, "", code); !ok {
+		if retry > 0 {
+			s.reauthFailed(w, r, retry)
+			return
+		}
 		http.Redirect(w, r, "/settings/account?error=Invalid+2FA+code", http.StatusFound)
 		return
 	}
@@ -173,6 +188,15 @@ func (s *Server) totpDisableHandler(w http.ResponseWriter, r *http.Request) {
 	s.setJWTCookie(w, username)
 	logger.Action("User '%s' disabled 2FA TOTP", username)
 	http.Redirect(w, r, "/settings/account?success=2FA+Disabled+Successfully", http.StatusFound)
+}
+
+// reauthFailed sends the browser back to the account page after reauthenticate refused.
+func (s *Server) reauthFailed(w http.ResponseWriter, r *http.Request, retryAfter time.Duration) {
+	if retryAfter > 0 {
+		http.Redirect(w, r, "/settings/account?error=Too+many+failed+attempts.+Please+try+again+later.", http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/settings/account?error=Incorrect+current+password+or+2FA+code", http.StatusFound)
 }
 
 func (s *Server) recoveryGenerateHandler(w http.ResponseWriter, r *http.Request) {
@@ -240,31 +264,17 @@ func (s *Server) recoveryGenerateHandler(w http.ResponseWriter, r *http.Request)
 	database := s.db
 	s.mu.RUnlock()
 
-	// Require re-authentication via current password or valid TOTP code
-	reauthed := false
-	if currentPassword != "" {
-		if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(currentPassword)) == nil {
-			reauthed = true
-		}
-	}
-	if !reauthed && totpCode != "" && user.TOTPSecret != "" {
-		now := time.Now()
-		if step, valid := matchTOTPStep(totpCode, user.TOTPSecret, now); valid {
-			if consumed, dbErr := db.TryConsumeTOTPStep(r.Context(), database, username, step); dbErr == nil && consumed {
-				reauthed = true
-			}
-		}
-	}
-
-	if !reauthed {
-		logger.Action("User '%s' failed re-authentication when attempting to generate a new recovery code", username)
-		if isJSON {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte(`{"error": "Re-authentication required (provide current password or 2FA code)"}`))
+	if ok, retry := s.reauthenticate(r, user, currentPassword, totpCode); !ok {
+		if !isJSON {
+			s.reauthFailed(w, r, retry)
 			return
 		}
-		http.Redirect(w, r, "/settings/account?error=Incorrect+current+password+or+2FA+code", http.StatusFound)
+		if retry > 0 {
+			setRetryAfterHeader(w, retry)
+			respondJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Too many failed attempts"})
+			return
+		}
+		respondJSON(w, http.StatusForbidden, map[string]string{"error": "Re-authentication required (provide current password or 2FA code)"})
 		return
 	}
 
@@ -308,9 +318,32 @@ func (s *Server) recoveryAckHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) webAuthnRegisterBegin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONOrFormBodyBytes)
 	dbUser, err := s.currentUser(r)
 	if err != nil || dbUser == nil {
 		http.Error(w, "User not found", http.StatusNotFound)
+		return
+	}
+	// A passkey is a permanent way in, so a session alone is not enough to add one.
+	var proof struct {
+		CurrentPassword string `json:"current_password"`
+		TOTPCode        string `json:"totp_code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&proof); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "Invalid request", http.StatusBadRequest)
+		return
+	}
+	if ok, retry := s.reauthenticate(r, dbUser, proof.CurrentPassword, proof.TOTPCode); !ok {
+		if retry > 0 {
+			setRetryAfterHeader(w, retry)
+			http.Error(w, "Too many failed attempts", http.StatusTooManyRequests)
+			return
+		}
+		http.Error(w, "Incorrect current password or 2FA code", http.StatusForbidden)
 		return
 	}
 
@@ -390,7 +423,7 @@ func (s *Server) webAuthnRegisterFinish(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Invalid passkey registration", http.StatusBadRequest)
 		return
 	}
-	passkeyName := strings.TrimSpace(r.URL.Query().Get("name"))
+	passkeyName := cleanPasskeyName(r.URL.Query().Get("name"))
 	if passkeyName == "" {
 		passkeyName = "Passkey " + time.Now().Format("2006-01-02 15:04")
 	}
@@ -404,7 +437,7 @@ func (s *Server) webAuthnRegisterFinish(w http.ResponseWriter, r *http.Request) 
 	}
 	passkeys = append(passkeys, newPasskey)
 	credsJSON, _ := json.Marshal(passkeys)
-	if err := db.UpdateUserAuthData(r.Context(), database, username, dbUser.TOTPSecret, string(credsJSON)); err != nil {
+	if err := db.UpdateWebAuthnData(r.Context(), database, username, string(credsJSON)); err != nil {
 		s.internalError(w, r, "Failed to save credential to database", err)
 		return
 	}
@@ -412,6 +445,11 @@ func (s *Server) webAuthnRegisterFinish(w http.ResponseWriter, r *http.Request) 
 	logger.Action("User '%s' registered new passkey credential '%s'", username, passkeyName)
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(`{"status":"ok"}`))
+}
+
+func cleanPasskeyName(name string) string {
+	runes := []rune(cleanDisplayText(name))
+	return string(runes[:min(len(runes), maxPasskeyNameLength)])
 }
 
 func (s *Server) webAuthnRenameHandler(w http.ResponseWriter, r *http.Request) {
@@ -446,7 +484,7 @@ func (s *Server) webAuthnRenameHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			idToRename = reqData.ID
-			newName = strings.TrimSpace(reqData.Name)
+			newName = cleanPasskeyName(reqData.Name)
 		}
 	} else {
 		if err := r.ParseForm(); err != nil {
@@ -458,7 +496,7 @@ func (s *Server) webAuthnRenameHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		idToRename = r.FormValue("id")
-		newName = strings.TrimSpace(r.FormValue("name"))
+		newName = cleanPasskeyName(r.FormValue("name"))
 	}
 
 	isJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
@@ -521,7 +559,7 @@ func (s *Server) webAuthnRenameHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := db.UpdateUserAuthData(r.Context(), database, username, user.TOTPSecret, string(updatedJSON)); err != nil {
+	if err := db.UpdateWebAuthnData(r.Context(), database, username, string(updatedJSON)); err != nil {
 		s.internalError(w, r, "Failed to update passkey name in database", err)
 		return
 	}
@@ -625,7 +663,7 @@ func (s *Server) webAuthnDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		updatedJSON = []byte("[]")
 	}
-	if err := db.UpdateUserAuthData(r.Context(), database, username, user.TOTPSecret, string(updatedJSON)); err != nil {
+	if err := db.UpdateWebAuthnData(r.Context(), database, username, string(updatedJSON)); err != nil {
 		s.internalError(w, r, "Failed to delete passkey in database", err)
 		return
 	}

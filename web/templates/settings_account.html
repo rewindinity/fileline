@@ -99,7 +99,11 @@
                 <form method="POST" action="/settings/2fa/verify" class="totp-verify-form">
                     <div class="form-group" style="flex: 1; margin-bottom: 0;">
                         <label for="code">{{ T .Language "Verification Code" }}</label>
-                        <input type="text" id="code" name="code" placeholder="123456" required>
+                        <input type="text" id="code" name="code" placeholder="123456" inputmode="numeric" autocomplete="one-time-code" required>
+                    </div>
+                    <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                        <label for="totp_current_password">{{ T .Language "Current Password" }}</label>
+                        <input type="password" id="totp_current_password" name="current_password" autocomplete="current-password" required>
                     </div>
                     <button type="submit" class="btn btn-primary">{{ T .Language "Verify & Enable" }}</button>
                 </form>
@@ -243,6 +247,10 @@
             </div>
             <form id="registerPasskeyForm" onsubmit="handleRegisterPasskeySubmit(event)">
                 <div class="modal-body">
+                    <div class="form-group">
+                        <label for="regPasskeyPassword">{{ T .Language "Current Password" }}</label>
+                        <input type="password" id="regPasskeyPassword" autocomplete="current-password" required>
+                    </div>
                     <div class="form-group" style="margin-bottom: 0;">
                         <label for="regPasskeyName">{{ T .Language "Passkey Name" }}</label>
                         <input type="text" id="regPasskeyName" placeholder="" autocomplete="off">
@@ -500,6 +508,8 @@
         const submitBtn = document.getElementById('regPasskeySubmitBtn');
         const cancelBtn = document.getElementById('regPasskeyCancelBtn');
         
+        const passwordInput = document.getElementById('regPasskeyPassword');
+        passwordInput.value = '';
         input.value = '';
         input.placeholder = getDefaultPasskeyName();
         statusEl.className = 'modal-status';
@@ -508,7 +518,7 @@
         cancelBtn.disabled = false;
         
         openModal('registerPasskeyModal');
-        setTimeout(() => input.focus(), 60);
+        setTimeout(() => passwordInput.focus(), 60);
     }
 
     async function handleRegisterPasskeySubmit(e) {
@@ -531,7 +541,14 @@
                     ? "Passkeys require a secure (HTTPS) connection."
                     : "This browser does not support passkeys.");
             }
-            const resp = await fetch('/webauthn/register/begin');
+            const resp = await fetch('/webauthn/register/begin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ current_password: document.getElementById('regPasskeyPassword').value })
+            });
+            if (resp.status === 403) {
+                throw new Error('{{ T .Language "Incorrect current password" }}');
+            }
             if (!resp.ok) {
                 const errText = await resp.text();
                 throw new Error(errText || "{{ T .Language "Failed to start registration" }}");

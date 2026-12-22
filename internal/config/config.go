@@ -70,6 +70,10 @@ type Config struct {
 	TrustedProxies    []string `json:"trusted_proxies,omitempty"`
 	JWTKey            string   `json:"jwt_key"`
 	DataKey           string   `json:"data_key,omitempty"`
+	// A key from FL_DATA_KEY is never written to the file: it is kept elsewhere so that it does not lie
+	// next to the data it protects. A key that is already in the file stays there.
+	envDataKey  string
+	fileDataKey string
 	// Unified Storage Drives & Default
 	DefaultDriveID string  `json:"default_drive_id,omitempty"`
 	Drives         []Drive `json:"drives"`
@@ -85,21 +89,23 @@ type Config struct {
 	S3SkipSSLVerify  bool   `json:"s3_skip_ssl_verify,omitempty"`
 	S3UseSSL         bool   `json:"s3_use_ssl,omitempty"`
 	AllowInsecureS3  bool   `json:"allow_insecure_s3_dev,omitempty"`
-	MaxUploadSizeMB  int     `json:"max_upload_size_mb"`
-	ChunkThresholdMB int     `json:"chunk_threshold_mb"`
-	ChunkSizeMB      int     `json:"chunk_size_mb"`
-	ChunksDir        string  `json:"chunks_dir,omitempty"`
-	Domain           string  `json:"domain"` // e.g. "localhost:8080" or "fileline.example.com"
-	Theme            string  `json:"theme"`
-	Accent           string  `json:"accent"`
-	CustomAccentHex  string  `json:"custom_accent_hex"`
-	CustomLogo       string  `json:"custom_logo"`
-	DefaultLanguage  string  `json:"default_language"`
-	BlockIndexing    bool    `json:"block_indexing"`
-	Debug            bool    `json:"debug"`
-	GzipEnabled      bool    `json:"gzip_enabled"`
-	MinifyResponses  bool    `json:"minify_responses"`
-	EnvOnly          bool    `json:"-"` // Not serialized
+	MaxUploadSizeMB  int    `json:"max_upload_size_mb"`
+	ChunkThresholdMB int    `json:"chunk_threshold_mb"`
+	ChunkSizeMB      int    `json:"chunk_size_mb"`
+	ChunksDir        string `json:"chunks_dir,omitempty"`
+	// EncryptFiles encrypts newly uploaded files before they reach a drive (needs DataKey).
+	EncryptFiles    bool   `json:"encrypt_files"`
+	Domain          string `json:"domain"` // e.g. "localhost:8080" or "fileline.example.com"
+	Theme           string `json:"theme"`
+	Accent          string `json:"accent"`
+	CustomAccentHex string `json:"custom_accent_hex"`
+	CustomLogo      string `json:"custom_logo"`
+	DefaultLanguage string `json:"default_language"`
+	BlockIndexing   bool   `json:"block_indexing"`
+	Debug           bool   `json:"debug"`
+	GzipEnabled     bool   `json:"gzip_enabled"`
+	MinifyResponses bool   `json:"minify_responses"`
+	EnvOnly         bool   `json:"-"` // Not serialized
 }
 
 // DefaultConfig returns a Config with default values
@@ -144,6 +150,7 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 	}
 	cfg := DefaultConfig()
 	cfg.EnvOnly = envOnly
+	cfg.envDataKey = strings.TrimSpace(os.Getenv("FL_DATA_KEY"))
 	if !envOnly && configPath != "" {
 		file, err := os.ReadFile(configPath)
 		if err != nil {
@@ -158,7 +165,9 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 					return nil, fmt.Errorf("failed to generate random data key: %w", genErr)
 				}
 				cfg.JWTKey = jwtKey
-				cfg.DataKey = dataKey
+				if cfg.envDataKey == "" {
+					cfg.DataKey = dataKey
+				}
 				if saveErr := cfg.Save(configPath); saveErr != nil {
 					return nil, fmt.Errorf("failed to save generated config file: %w", saveErr)
 				}
@@ -175,6 +184,10 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 				cfg.DBTLS = cfg.PostgresTLS
 			}
 			cfg.EnvOnly = envOnly
+			cfg.fileDataKey = cfg.DataKey
+			if cfg.envDataKey != "" {
+				cfg.DataKey = cfg.envDataKey
+			}
 			// Ensure secrets are populated in existing config files
 			if err := cfg.EnsureJWTKey(configPath); err != nil {
 				return nil, err
@@ -185,8 +198,8 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 		}
 	}
 	// Override with environment variables
-	if v, ok := os.LookupEnv("FL_DATA_KEY"); ok && strings.TrimSpace(v) != "" {
-		cfg.DataKey = strings.TrimSpace(v)
+	if cfg.envDataKey != "" {
+		cfg.DataKey = cfg.envDataKey
 	}
 	if v, ok := os.LookupEnv("FL_DB_TYPE"); ok {
 		cfg.DBType = v
@@ -297,6 +310,14 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 	}
 	if v, ok := os.LookupEnv("FL_CHUNKS_DIR"); ok {
 		cfg.ChunksDir = v
+	}
+	if v, ok := os.LookupEnv("FL_ENCRYPT_FILES"); ok {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			// Never let a typo store files unencrypted without a word.
+			return nil, fmt.Errorf("FL_ENCRYPT_FILES must be true or false, got %q", v)
+		}
+		cfg.EncryptFiles = enabled
 	}
 	if v, ok := os.LookupEnv("FL_DEFAULT_DRIVE_ID"); ok {
 		cfg.DefaultDriveID = strings.TrimSpace(v)
@@ -422,7 +443,11 @@ func (c *Config) Save(configPath string) error {
 	if c.EnvOnly || configPath == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
+	out := *c
+	if c.envDataKey != "" && c.DataKey == c.envDataKey {
+		out.DataKey = c.fileDataKey
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
@@ -613,6 +638,7 @@ type ConfigView struct {
 	MaxUploadSizeMB   int         `json:"max_upload_size_mb"`
 	ChunkThresholdMB  int         `json:"chunk_threshold_mb"`
 	ChunkSizeMB       int         `json:"chunk_size_mb"`
+	EncryptFiles      bool        `json:"encrypt_files"`
 	Domain            string      `json:"domain"`
 	Theme             string      `json:"theme"`
 	Accent            string      `json:"accent"`
@@ -686,6 +712,7 @@ func (c *Config) SanitizedView() ConfigView {
 		MaxUploadSizeMB:   c.MaxUploadSizeMB,
 		ChunkThresholdMB:  c.ChunkThresholdMB,
 		ChunkSizeMB:       c.ChunkSizeMB,
+		EncryptFiles:      c.EncryptFiles,
 		Domain:            c.Domain,
 		Theme:             c.Theme,
 		Accent:            c.Accent,

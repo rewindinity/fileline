@@ -531,7 +531,7 @@ paths:
               properties:
                 upload_id: {type: string}
                 chunk_index: {type: integer, minimum: 0}
-                chunk: {type: string, format: binary, description: "At most chunk_size_mb. Send after the other fields."}
+                chunk: {type: string, format: binary, description: "Exactly chunk_size_mb, the last chunk the rest of the file. Send after the other fields."}
       responses:
         "200": {$ref: "#/components/responses/Success"}
         "400": {description: "Missing fields, bad index or size."}
@@ -613,7 +613,12 @@ paths:
         required: true
         content:
           application/x-www-form-urlencoded:
-            schema: {$ref: "#/components/schemas/CodeForm"}
+            schema:
+              type: object
+              required: [code, current_password]
+              properties:
+                code: {type: string}
+                current_password: {type: string, format: password}
       responses:
         "302": {$ref: "#/components/responses/FormRedirect"}
         "303": {$ref: "#/components/responses/FormRedirect"}
@@ -658,6 +663,7 @@ paths:
         "400": {description: "Invalid request."}
         "403": {description: "Wrong password or TOTP code."}
         "413": {$ref: "#/components/responses/TooLarge"}
+        "429": {description: "Too many failed attempts."}
   /settings/recovery/ack:
     post:
       tags: [Account]
@@ -667,16 +673,30 @@ paths:
         "200": {description: "Acknowledged."}
         "405": {description: "Only POST."}
   /webauthn/register/begin:
-    get:
+    post:
       tags: [Account]
       operationId: webAuthnRegisterBegin
-      summary: Start adding a passkey
+      summary: Start adding a passkey (re-authentication required)
+      requestBody:
+        required: true
+        description: Either the password or a TOTP code.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_password: {type: string, format: password}
+                totp_code: {type: string}
       responses:
         "200":
           description: PublicKeyCredentialCreationOptions.
           content:
             application/json: {schema: {$ref: "#/components/schemas/WebAuthnOptions"}}
+        "400": {description: "Invalid JSON."}
+        "403": {description: "Wrong password or TOTP code."}
         "404": {description: "No such user."}
+        "405": {description: "Only POST."}
+        "429": {description: "Too many failed attempts."}
   /webauthn/register/finish:
     post:
       tags: [Account]

@@ -2,8 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
@@ -476,7 +478,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 
 		w.Header().Del("X-Frame-Options")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors *; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: *; media-src 'self' data: blob: *; connect-src 'self' *; font-src 'self' data:")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: *; media-src 'self' data: blob: *; font-src 'self' data:")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		s.renderTemplate(w, r, "embed_file.html", map[string]interface{}{
 			"Config":           cfg,
@@ -505,9 +507,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.RLock()
 	st := s.getProvider(f.StorageType)
-	s.mu.RUnlock()
 	if st == nil {
 		notFound()
 		return
@@ -530,8 +530,9 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Public files on drives in "redirect_public" mode: hand the client a short-lived
-	// presigned S3 URL instead of proxying the bytes. Private files are always proxied.
-	if !f.IsPrivate && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	// presigned S3 URL instead of proxying the bytes. Private files are always proxied. A
+	// presigned URL would hand out the encrypted bytes, so encrypted files are proxied as well.
+	if !f.IsPrivate && f.EncKey == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		if pp, ok := st.(storage.PresignProvider); ok && pp.RedirectPublicEnabled() {
 			signed, perr := pp.PresignGet(r.Context(), f.StoragePath, presignedURLTTL, servedMime, formatContentDisposition(disposition, downloadName))
 			if perr == nil {
@@ -567,6 +568,25 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", fileCacheControl(f))
 
 	dw := newDeadlineExtendingResponseWriter(w, r, transferBudget(f.Size))
+
+	if f.EncKey != "" {
+		content, err := openEncryptedFile(r.Context(), st, f)
+		if err != nil {
+			logger.Error("Failed to open encrypted file id=%d: %v", f.ID, err)
+			for _, name := range []string{"ETag", "Content-Disposition", "Cache-Control"} {
+				h.Del(name)
+			}
+			if errors.Is(err, fs.ErrNotExist) {
+				notFound()
+				return
+			}
+			http.Error(w, "The file cannot be read", http.StatusInternalServerError)
+			return
+		}
+		defer content.Close()
+		http.ServeContent(dw, r, downloadName, f.UploadedAt.UTC(), content)
+		return
+	}
 
 	// Fast path for seekable storage (e.g. LocalProvider): http.ServeContent handles
 	// Range, If-Range, If-Modified-Since, If-None-Match, HEAD, and sendfile(2) zero-copy.
@@ -842,7 +862,7 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		if f.StatsEnabled {
 			stats, _ = db.GetFileStats(r.Context(), database, f.ID)
 		}
-		customName := strings.TrimSpace(r.FormValue("custom_name"))
+		customName := cleanDisplayText(r.FormValue("custom_name"))
 		if len(customName) > maxCustomNameLen {
 			s.renderTemplate(w, r, "edit_file.html", map[string]interface{}{
 				"Title":    "Edit File",
@@ -955,11 +975,13 @@ func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
 		s.renderTemplate(w, r, "404.html", map[string]interface{}{"Title": "Not Found", "Config": s.cfg})
 		return
 	}
-	s.mu.RLock()
 	st := s.getProvider(f.StorageType)
-	s.mu.RUnlock()
-	if err := st.Delete(r.Context(), f.StoragePath); err != nil {
-		logger.Error("Failed to delete file from storage: %v", err)
+	if st == nil {
+		logger.Warn("Drive '%s' of deleted file id=%d no longer exists; object %s was left there", f.StorageType, id, f.StoragePath)
+	} else if err := st.Delete(r.Context(), f.StoragePath); err != nil {
+		// Keep the record: dropping it would tell the owner the data is gone while it still exists.
+		s.internalError(w, r, "Failed to delete file from storage", err)
+		return
 	}
 	if err := db.DeleteFile(r.Context(), database, id); err != nil {
 		s.internalError(w, r, "Failed to delete file from database", err)

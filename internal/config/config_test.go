@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -319,5 +320,50 @@ func TestPostgresTLS_ConfigDefaultsAndOverrides(t *testing.T) {
 	}
 	if !cfgEnv.PostgresTLS {
 		t.Errorf("expected PostgresTLS true from FL_POSTGRES_TLS")
+	}
+}
+
+func TestDataKeyFromEnvironmentIsNotWrittenToFile(t *testing.T) {
+	envKey := strings.Repeat("e", 64)
+	fileKey := strings.Repeat("f", 64)
+	for name, existing := range map[string]string{"new file": "", "file without key": `{"port": 8080}`, "file with key": `{"data_key": "` + fileKey + `"}`} {
+		t.Setenv("FL_DATA_KEY", envKey)
+		path := filepath.Join(t.TempDir(), "config.json")
+		if existing != "" {
+			if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg, err := Load(path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.DataKey != envKey {
+			t.Errorf("%s: the environment key is not used", name)
+		}
+		if err := cfg.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(path)
+		if strings.Contains(string(b), envKey) {
+			t.Errorf("%s: the environment key was written to the file", name)
+		}
+		if name == "file with key" != strings.Contains(string(b), fileKey) {
+			t.Errorf("%s: wrong key in the file", name)
+		}
+	}
+}
+
+func TestEncryptFilesEnvironmentVariable(t *testing.T) {
+	t.Setenv("FL_ENCRYPT_FILES", "yes please")
+	if _, err := Load("", true); err == nil {
+		t.Error("an invalid FL_ENCRYPT_FILES was ignored")
+	}
+	t.Setenv("FL_ENCRYPT_FILES", "true")
+	if cfg, err := Load("", true); err != nil || !cfg.EncryptFiles {
+		t.Errorf("FL_ENCRYPT_FILES=true: %v", err)
+	}
+	if DefaultConfig().EncryptFiles {
+		t.Error("encryption must be off by default")
 	}
 }

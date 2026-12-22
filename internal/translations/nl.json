@@ -399,5 +399,12 @@
   "HTTPS domain requires built-in SSL or a reverse proxy": "HTTPS domain requires built-in SSL or a reverse proxy",
   "This device already has a passkey registered for this account.": "This device already has a passkey registered for this account.",
   "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser.": "Passkey domain mismatch: the public domain configured in Network settings must match the address in your browser.",
-  "Passkey prompt was cancelled or timed out.": "Passkey prompt was cancelled or timed out."
+  "Passkey prompt was cancelled or timed out.": "Passkey prompt was cancelled or timed out.",
+  "Encryption at Rest": "Versleuteling van opgeslagen gegevens",
+  "Encrypt newly uploaded files": "Nieuw geüploade bestanden versleutelen",
+  "Files are encrypted before they are written to a drive. Existing and imported files stay as they are. Back up the data key: without it, encrypted files cannot be recovered.": "Bestanden worden versleuteld voordat ze naar een schijf worden geschreven. Bestaande en geïmporteerde bestanden blijven ongewijzigd. Maak een back-up van de gegevenssleutel: zonder deze sleutel zijn versleutelde bestanden niet te herstellen.",
+  "Encryption needs a data key of at least 32 characters": "Versleuteling vereist een gegevenssleutel van minstens 32 tekens",
+  "Incorrect current password or 2FA code": "Onjuist huidig wachtwoord of onjuiste 2FA-code",
+  "Too many failed attempts. Please try again later.": "Te veel mislukte pogingen. Probeer het later opnieuw.",
+  "Invalid storage path": "Ongeldig opslagpad"
 }
