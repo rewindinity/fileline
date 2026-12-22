@@ -209,6 +209,11 @@ server {
 Database migrations run automatically at start-up. Back up `data/` (configuration, keys and the
 SQLite database) and your upload storage before major updates.
 
+**Containers from v2.0.0 or older:** the image now starts as root to fix the owner of the mounted
+directories and then switches to `PUID:PGID` (default 65532, as before). If you drop all capabilities or
+forbid root, either add the capabilities listed in [`docker-compose.yml`](../docker-compose.yml) or set
+`user: "65532:65532"`; the directories must then belong to that user already.
+
 ## Backups
 
 | What | Where (Docker / systemd) |
