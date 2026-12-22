@@ -47,7 +47,7 @@ paths:
         Without query parameters: an HTML preview with Open Graph and oEmbed tags. `raw=1` serves
         the bytes inline with range support; `download=1` serves them as an attachment. Private
         files answer 404 unless the session belongs to the owner or an admin. S3 drives may
-        redirect to a short-lived presigned URL.
+        redirect to a short-lived presigned URL. Expired and used-up links answer 404.
       security: [{}, {session: []}]
       parameters:
         - name: raw
@@ -68,6 +68,7 @@ paths:
         "206": {description: "Requested byte range."}
         "302": {description: "Redirect to a presigned storage URL."}
         "304": {description: "Not modified."}
+        "401": {description: "The link has a password or a download limit: a page (text/html) whose form is sent with POST."}
         "404": {$ref: "#/components/responses/HTMLNotFound"}
     head:
       tags: [Public]
@@ -76,7 +77,28 @@ paths:
       security: [{}, {session: []}]
       responses:
         "200": {description: "Headers only."}
-        "404": {description: "No such file, or private."}
+        "401": {description: "The link has a password or a download limit."}
+        "404": {description: "No such file, private, or the link has ended."}
+    post:
+      tags: [Public]
+      operationId: openProtectedFile
+      summary: Pass the password or download limit page of a shared file
+      description: |
+        Checks the password, uses up one download if the link has a limit, and sets a cookie that
+        opens this file for six hours. Keeps the raw and download query parameters.
+      security: [{}]
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                password: {type: string, format: password}
+      responses:
+        "303": {description: "Accepted; redirect to the file."}
+        "401": {description: "Wrong password."}
+        "404": {$ref: "#/components/responses/HTMLNotFound"}
+        "429": {description: "Too many wrong passwords."}
     options:
       tags: [Public]
       operationId: preflightSharedFile
@@ -410,6 +432,12 @@ paths:
                 stats_enabled: {type: string, enum: ["on"]}
                 reset_stats: {type: string, enum: ["1"]}
                 action: {type: string, enum: [reset_stats]}
+                expires_in: {$ref: "#/components/schemas/ExpiresIn"}
+                max_downloads: {$ref: "#/components/schemas/MaxDownloads"}
+                link_password: {$ref: "#/components/schemas/LinkPassword"}
+                delete_on_expiry: {type: string, enum: ["on", "off"], description: Delete the file when the link expires or reaches its limit.}
+                remove_link_password: {type: string, enum: ["on"]}
+                reset_downloads: {type: string, enum: ["on"], description: Set the download count to 0.}
       responses:
         "302": {description: "Saved; back to the file list."}
         "400": {description: "Invalid values."}
@@ -474,6 +502,11 @@ paths:
                 is_private: {type: string, enum: ["on"]}
                 stats_enabled: {type: string, enum: ["on"]}
                 drive_id: {type: string}
+                random_url: {type: string, enum: ["on", "off"], description: Random link when url_path is empty. Default is the random_links setting.}
+                expires_in: {$ref: "#/components/schemas/ExpiresIn"}
+                max_downloads: {$ref: "#/components/schemas/MaxDownloads"}
+                link_password: {$ref: "#/components/schemas/LinkPassword"}
+                delete_on_expiry: {type: string, enum: ["on", "off"], description: Delete the file when the link expires or reaches its limit.}
       responses:
         "302": {description: "Uploaded; back to the dashboard."}
         "303": {description: "Redirect with an error message."}
@@ -1096,6 +1129,27 @@ components:
         custom_name: {type: string}
         url_path: {$ref: "#/components/schemas/URLPath"}
         drive_id: {type: string}
+        random_url: {type: boolean, description: Random link when url_path is empty. Default is the random_links setting.}
+        expires_in: {$ref: "#/components/schemas/ExpiresIn"}
+        max_downloads: {$ref: "#/components/schemas/MaxDownloads"}
+        link_password: {$ref: "#/components/schemas/LinkPassword"}
+        delete_on_expiry: {type: boolean, description: Delete the file when the link expires or reaches its limit.}
+    ExpiresIn:
+      type: integer
+      minimum: 0
+      maximum: 315360000
+      description: Seconds until the link expires (at least 60), 0 for never.
+    MaxDownloads:
+      type: integer
+      minimum: 0
+      maximum: 1000000
+      description: Number of visitors who can get the file, 0 for unlimited.
+    LinkPassword:
+      type: string
+      format: password
+      minLength: 8
+      maxLength: 72
+      description: Password for visitors. Empty changes nothing.
     SetupForm:
       type: object
       required: [setup_token, username, password]

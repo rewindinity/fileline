@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"fileline/internal/config"
 	"fileline/internal/db"
@@ -314,7 +316,26 @@ func TestS3RedirectPublicMode(t *testing.T) {
 		t.Fatalf("unexpected presigned location: %s", loc)
 	}
 
-	for _, p := range []string{"priv", "proxied"} {
+	// A presigned URL would get around the password and the count, and must not outlive the link.
+	for _, f := range []*db.File{
+		{URLPath: "locked", LinkPasswordHash: "x"},
+		{URLPath: "limited", MaxDownloads: 1},
+		{URLPath: "expiring", ExpiresAt: time.Now().Add(2 * time.Minute).Unix()},
+	} {
+		f.OriginalName, f.Size, f.StorageType, f.StoragePath, f.UserID = f.URLPath+".mp4", 10, "redir", "KEY_"+f.URLPath, 1
+		if err := db.InsertFile(context.Background(), database, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err := url.Parse(get("expiring").Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secs, err := strconv.Atoi(u.Query().Get("X-Amz-Expires")); err != nil || secs > 120 {
+		t.Errorf("presigned URL of an expiring link lives %q s", u.Query().Get("X-Amz-Expires"))
+	}
+
+	for _, p := range []string{"priv", "proxied", "locked", "limited"} {
 		rr = get(p)
 		if rr.Code == http.StatusFound || rr.Header().Get("Location") != "" {
 			t.Fatalf("%s must not redirect to S3 (code %d, loc %q)", p, rr.Code, rr.Header().Get("Location"))

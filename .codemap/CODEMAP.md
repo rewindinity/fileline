@@ -11,7 +11,7 @@ main symbols. Every symbol with its file and line is in [`symbols.txt`](symbols.
 
 | Language | Files | Test files | Lines | Symbols |
 |---|--:|--:|--:|--:|
-| Go | 52 | 17 | 24,488 | 837 |
+| Go | 55 | 19 | 25,527 | 900 |
 
 ## Entry points
 
@@ -23,10 +23,10 @@ main symbols. Every symbol with its file and line is in [`symbols.txt`](symbols.
 |---|--:|--:|---|---|
 | `cmd/server/` | 1 | 226 | package `main`. | `main`, `resolveConfigPath`, `runHealthCheck` |
 | `internal/auth/` | 1 | 78 |  | `Passkey`, `WebAuthnUser`, `NewWebAuthnUser` |
-| `internal/config/` | 2 | 1,097 |  | `Config`, `ConfigView`, `Drive`, `DriveView`, `DefaultConfig`, `GenerateDataKey`, `GenerateJWTKey`, `IsValidJWTKey`, `Load`, `NormalizeS3Mode` |
-| `internal/db/` | 8 | 2,754 |  | `DeviceStat`, `EmbedConfig`, `File`, `FilePage`, `FilePageOpts`, `FileStats`, `ReadEvent`, `User`, `CheckFileKeys`, `CreateAdmin` +59 more |
+| `internal/config/` | 2 | 1,106 |  | `Config`, `ConfigView`, `Drive`, `DriveView`, `DefaultConfig`, `GenerateDataKey`, `GenerateJWTKey`, `IsValidJWTKey`, `Load`, `NormalizeS3Mode` |
+| `internal/db/` | 9 | 2,922 |  | `DeviceStat`, `EmbedConfig`, `File`, `FilePage`, `FilePageOpts`, `FileStats`, `ReadEvent`, `User`, `CheckFileKeys`, `CreateAdmin` +61 more |
 | `internal/logger/` | 2 | 330 |  | `Action`, `Audit`, `Debug`, `Error`, `FormatBytes`, `HTTP`, `Info`, `IsDebug`, `ResetOutput`, `Sanitize` +5 more |
-| `internal/server/` | 29 | 17,367 |  | `ChunkUpload`, `ScannedFileView`, `Server`, `New`, `SetChunkBaseDir`, `appendHTMLPart`, `appendHTMLSingleLine`, `appendRandomURLPathSuffix`, `authAttempt`, `authBucket` +123 more |
+| `internal/server/` | 31 | 18,229 |  | `ChunkUpload`, `ScannedFileView`, `Server`, `New`, `SetChunkBaseDir`, `appendHTMLPart`, `appendHTMLSingleLine`, `appendRandomURLPathSuffix`, `authAttempt`, `authBucket` +130 more |
 | `internal/storage/` | 5 | 2,246 |  | `DiskFallbackStagedUpload`, `FileCipher`, `ListableProvider`, `LocalProvider`, `PresignProvider`, `Provider`, `RangeProvider`, `RangedObject`, `S3Provider`, `SeekableProvider` +33 more |
 | `internal/translations/` | 2 | 203 |  | `AvailableLanguages`, `FS`, `Get`, `GetString`, `Has`, `IsAvailable`, `Load`, `init`, `loaded` |
 | `web/` | 2 | 187 |  | `Static`, `Templates`, `init` |

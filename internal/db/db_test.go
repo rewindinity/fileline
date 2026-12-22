@@ -174,7 +174,7 @@ func TestFileStats(t *testing.T) {
 	}
 
 	// Test UpdateFile toggle stats
-	if err := UpdateFile(ctx, database, fetched.ID, "doc_updated", "doc_updated", false, false); err != nil {
+	if err := UpdateFile(ctx, database, &File{ID: fetched.ID, CustomName: "doc_updated", URLPath: "doc_updated"}, false); err != nil {
 		t.Fatalf("failed to update file: %v", err)
 	}
 	updated, _ := GetFileByID(ctx, database, fetched.ID)

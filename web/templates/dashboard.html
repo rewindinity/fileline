@@ -84,7 +84,16 @@
                     <label for="stats_enabled">{{ T .Language "Enable Statistics" }} <span class="text-muted" style="font-size: 0.85rem; font-weight: 400;">({{ T .Language "tracks reads & user agents" }})</span></label>
                 </div>
             </div>
+
+            <div class="upload-option-card">
+                <div class="checkbox-group">
+                    <input type="checkbox" id="random_url" name="random_url" {{if .Config.RandomLinks}}checked{{end}}>
+                    <label for="random_url">{{ T .Language "Random link that cannot be guessed" }}</label>
+                </div>
+            </div>
         </div>
+
+        {{template "link_options" .}}
         
         <!-- Form Actions -->
         <div class="upload-actions-bar">
@@ -119,6 +128,10 @@
                 {{$tFile := T .Language "File"}}
                 {{$tPrivate := T .Language "Private"}}
                 {{$tPublic := T .Language "Public"}}
+                {{$tExpired := T .Language "Expired"}}
+                {{$tPassword := T .Language "Password"}}
+                {{$tDownloads := T .Language "Downloads"}}
+                {{$tExpires := T .Language "Expires"}}
                 {{$tViewStatistics := T .Language "View Statistics"}}
                 {{$tStatisticsDisabled := T .Language "Statistics Disabled"}}
                 {{$tStats := T .Language "Stats"}}
@@ -141,6 +154,10 @@
                         {{else}}
                         <span class="badge badge-public">{{$tPublic}}</span>
                         {{end}}
+                        {{if .LinkEnded}}<span class="badge badge-ended">{{$tExpired}}</span>{{end}}
+                        {{if .HasLinkPassword}}<span class="badge badge-link">{{$tPassword}}</span>{{end}}
+                        {{if .MaxDownloads}}<span class="badge badge-link" title="{{$tDownloads}}">{{.DownloadCount}}/{{.MaxDownloads}}</span>{{end}}
+                        {{if .ExpiresAt}}<span class="badge badge-link" title="{{$tExpires}}: {{FormatTime .ExpiryTime}} UTC">{{$tExpires}} {{.ExpiryTime.Format "Jan 02"}}</span>{{end}}
                     </td>
                     <td>{{.UploadedAt.Format "Jan 02, 2006"}}</td>
                     <td style="text-align: right;">
@@ -484,6 +501,11 @@
         const urlPath = document.getElementById('url_path').value;
         const isPrivate = document.getElementById('is_private').checked;
         const statsEnabled = document.getElementById('stats_enabled').checked;
+        const randomUrl = document.getElementById('random_url').checked;
+        const expiresIn = document.getElementById('expires_in').value;
+        const maxDownloads = document.getElementById('max_downloads').value || '0';
+        const linkPassword = document.getElementById('link_password').value;
+        const deleteOnExpiry = document.getElementById('delete_on_expiry').checked;
         const driveSelect = document.getElementById('drive_id');
         const driveId = driveSelect ? driveSelect.value : '';
 
@@ -520,6 +542,11 @@
                         custom_name: customName,
                         url_path: urlPath,
                         drive_id: driveId,
+                        random_url: randomUrl,
+                        expires_in: Number(expiresIn),
+                        max_downloads: Number(maxDownloads),
+                        link_password: linkPassword,
+                        delete_on_expiry: deleteOnExpiry,
                     })
                 });
                 
@@ -609,6 +636,11 @@
             }
             formData.append('custom_name', customName);
             formData.append('url_path', urlPath);
+            formData.append('random_url', randomUrl ? 'on' : 'off');
+            formData.append('expires_in', expiresIn);
+            formData.append('max_downloads', maxDownloads);
+            formData.append('link_password', linkPassword);
+            formData.append('delete_on_expiry', deleteOnExpiry ? 'on' : 'off');
             if (driveId) formData.append('drive_id', driveId);
             if (isPrivate) formData.append('is_private', 'on');
             if (statsEnabled) formData.append('stats_enabled', 'on');

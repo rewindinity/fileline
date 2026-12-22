@@ -22,6 +22,7 @@ you can add users with their own storage quotas.
 - **🚀 Single Static Binary**: Zero runtime dependencies. HTML, CSS, JavaScript, and fonts are compiled directly into the binary via `embed.FS`.
 - **⚡ 3-Minute Web Setup Wizard**: No manual configuration files required on first boot. Configure everything right from your browser.
 - **🔒 Secure Authentication**: Hardware Passkeys (**WebAuthn / FIDO2**), **TOTP 2FA** (Google Authenticator, Bitwarden), and emergency recovery codes.
+- **⏳ Protected Links**: Give a link a password, an expiry date or a download limit, delete the file when it ends, and use random addresses that cannot be guessed.
 - **🛡️ Optional Encryption at Rest**: AES-256-GCM encryption of uploaded files on local and S3 drives, off by default ([docs/security.md](docs/security.md)).
 - **⚛️ Post-Quantum TLS**: the built-in HTTPS listener negotiates hybrid ML-KEM key exchange with browsers that support it.
 - **📦 Dual Database Support**: Embedded **SQLite** with Write-Ahead Logging (zero setup) or production **PostgreSQL**.

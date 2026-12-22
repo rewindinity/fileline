@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -296,7 +297,7 @@ func (s *Server) oembedHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	f, err := db.GetFileByURL(r.Context(), database, urlPath)
-	if err != nil || f.IsPrivate {
+	if err != nil || f.IsPrivate || f.Gated() || f.LinkExpired(time.Now()) {
 		http.NotFound(w, r)
 		return
 	}
@@ -335,11 +336,21 @@ func (s *Server) oembedHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+// fileCacheControl keeps restricted files out of every cache: a proxy or CDN would otherwise hand them
+// out without asking for the password or counting the download.
 func fileCacheControl(f *db.File) string {
-	if f != nil && f.IsPrivate {
+	if f != nil && (f.IsPrivate || f.Gated()) {
 		return "private, no-store"
 	}
-	return "public, max-age=3600"
+	return fmt.Sprintf("public, max-age=%d", int(publicLifetime(f, time.Hour).Seconds()))
+}
+
+// publicLifetime limits how long a copy or a presigned URL of a file may live to its expiry date.
+func publicLifetime(f *db.File, limit time.Duration) time.Duration {
+	if f == nil || f.ExpiresAt == 0 {
+		return limit
+	}
+	return max(time.Second, min(limit, time.Until(time.Unix(f.ExpiresAt, 0))))
 }
 
 func fileETag(f *db.File) string {
@@ -417,9 +428,13 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 
 	if f.IsPrivate {
 		loadSession()
-		user, _ := userFrom(r.Context())
-		if user == nil || (user.ID != f.UserID && user.Role != "admin") {
+		if user, _ := userFrom(r.Context()); !canManageFile(user, f) {
 			notFound()
+			return
+		}
+	} else if f.Gated() || f.ExpiresAt > 0 {
+		loadSession()
+		if user, _ := userFrom(r.Context()); !canManageFile(user, f) && !s.passGate(w, r, f, notFound) {
 			return
 		}
 	}
@@ -532,9 +547,9 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	// Public files on drives in "redirect_public" mode: hand the client a short-lived
 	// presigned S3 URL instead of proxying the bytes. Private files are always proxied. A
 	// presigned URL would hand out the encrypted bytes, so encrypted files are proxied as well.
-	if !f.IsPrivate && f.EncKey == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	if !f.IsPrivate && !f.Gated() && f.EncKey == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		if pp, ok := st.(storage.PresignProvider); ok && pp.RedirectPublicEnabled() {
-			signed, perr := pp.PresignGet(r.Context(), f.StoragePath, presignedURLTTL, servedMime, formatContentDisposition(disposition, downloadName))
+			signed, perr := pp.PresignGet(r.Context(), f.StoragePath, publicLifetime(f, presignedURLTTL), servedMime, formatContentDisposition(disposition, downloadName))
 			if perr == nil {
 				w.Header().Set("Cache-Control", "private, max-age=60")
 				w.Header().Set("Referrer-Policy", "no-referrer")
@@ -862,74 +877,76 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		if f.StatsEnabled {
 			stats, _ = db.GetFileStats(r.Context(), database, f.ID)
 		}
-		customName := cleanDisplayText(r.FormValue("custom_name"))
-		if len(customName) > maxCustomNameLen {
+		formError := func(msg string, status int) {
 			s.renderTemplate(w, r, "edit_file.html", map[string]interface{}{
 				"Title":    "Edit File",
 				"Username": username,
 				"User":     user,
 				"File":     f,
 				"Stats":    stats,
-				"Error":    "Custom name too long",
-			}, http.StatusBadRequest)
+				"Error":    msg,
+			}, status)
+		}
+		updated := *f
+		updated.CustomName = cleanDisplayText(r.FormValue("custom_name"))
+		if len(updated.CustomName) > maxCustomNameLen {
+			formError("Custom name too long", http.StatusBadRequest)
 			return
 		}
-		urlPath := strings.TrimSpace(r.FormValue("url_path"))
-		explicitURLPath := urlPath != ""
+		link, err := linkOptionsFromForm(r)
+		if err == nil {
+			err = link.apply(r.Context(), &updated, time.Now())
+		}
+		if err != nil {
+			formError(err.Error(), http.StatusBadRequest)
+			return
+		}
+		if r.FormValue("remove_link_password") == "on" {
+			updated.LinkPasswordHash = ""
+		}
+		updated.URLPath = strings.TrimSpace(r.FormValue("url_path"))
+		explicitURLPath := updated.URLPath != ""
 		if !explicitURLPath {
-			urlPath = slugifyURLPath(f.OriginalName)
-			if urlPath == "" {
-				urlPath = f.URLPath
-			}
+			updated.URLPath = s.defaultURLPath(f.OriginalName, link.RandomURL)
 		}
-		if err := validateURLPath(urlPath); err != nil {
-			s.renderTemplate(w, r, "edit_file.html", map[string]interface{}{
-				"Title":    "Edit File",
-				"Username": username,
-				"User":     user,
-				"File":     f,
-				"Stats":    stats,
-				"Error":    err.Error(),
-			}, http.StatusBadRequest)
+		if err := validateURLPath(updated.URLPath); err != nil {
+			formError(err.Error(), http.StatusBadRequest)
 			return
 		}
-		isPrivate := r.FormValue("is_private") == "on"
-		statsEnabled := r.FormValue("stats_enabled") == "on"
+		updated.IsPrivate = r.FormValue("is_private") == "on"
+		updated.StatsEnabled = r.FormValue("stats_enabled") == "on"
 		resetStats := r.FormValue("reset_stats") == "1" || r.FormValue("action") == "reset_stats"
+		resetDownloads := r.FormValue("reset_downloads") == "on"
 
 		// Reset stats if stats setting changed (activated or deactivated) or manual reset requested
-		if statsEnabled != f.StatsEnabled || resetStats {
+		if updated.StatsEnabled != f.StatsEnabled || resetStats {
 			if err := db.ResetFileStats(r.Context(), database, id); err != nil {
 				logger.Error("Failed to reset stats for file id=%d: %v", id, err)
 			} else {
-				logger.Action("User '%s' reset statistics for file id=%d (stats_enabled: %t -> %t)", username, id, f.StatsEnabled, statsEnabled)
+				logger.Action("User '%s' reset statistics for file id=%d (stats_enabled: %t -> %t)", username, id, f.StatsEnabled, updated.StatsEnabled)
 			}
 		}
 
-		if err := db.UpdateFile(r.Context(), database, id, customName, urlPath, isPrivate, statsEnabled); err != nil {
-			if isUniqueConstraintError(err) {
-				if !explicitURLPath {
-					urlPath = appendRandomURLPathSuffix(urlPath)
-					if retryErr := db.UpdateFile(r.Context(), database, id, customName, urlPath, isPrivate, statsEnabled); retryErr == nil {
-						logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t)", username, id, customName, urlPath, isPrivate, statsEnabled)
-						http.Redirect(w, r, "/files", http.StatusFound)
-						return
-					}
-				}
-				s.renderTemplate(w, r, "edit_file.html", map[string]interface{}{
-					"Title":    "Edit File",
-					"Username": username,
-					"User":     user,
-					"File":     f,
-					"Stats":    stats,
-					"Error":    "URL path already in use",
-				}, http.StatusConflict)
-				return
-			}
+		unlock := s.userLock(f.UserID)
+		err = db.UpdateFile(r.Context(), database, &updated, resetDownloads)
+		if isUniqueConstraintError(err) && !explicitURLPath {
+			updated.URLPath = appendRandomURLPathSuffix(updated.URLPath)
+			err = db.UpdateFile(r.Context(), database, &updated, resetDownloads)
+		}
+		unlock()
+		switch {
+		case isUniqueConstraintError(err):
+			formError("URL path already in use", http.StatusConflict)
+			return
+		case errors.Is(err, sql.ErrNoRows):
+			http.Error(w, "File not found", http.StatusNotFound)
+			return
+		case err != nil:
 			s.internalError(w, r, "Failed to update file in database", err)
 			return
 		}
-		logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t)", username, id, customName, urlPath, isPrivate, statsEnabled)
+		logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t, password=%t, max_downloads=%d, expires_at=%d)",
+			username, id, updated.CustomName, updated.URLPath, updated.IsPrivate, updated.StatsEnabled, updated.HasLinkPassword(), updated.MaxDownloads, updated.ExpiresAt)
 
 		if resetStats {
 			http.Redirect(w, r, fmt.Sprintf("/edit?id=%d", id), http.StatusFound)

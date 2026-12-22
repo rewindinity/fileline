@@ -129,13 +129,13 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 		},
 	}
 	pages := []string{
-		"setup.html", "login.html", "login_2fa.html", "reset_password.html", "dashboard.html", "404.html", "edit_file.html", "files.html", "settings.html",
+		"setup.html", "login.html", "login_2fa.html", "reset_password.html", "dashboard.html", "404.html", "gate.html", "edit_file.html", "files.html", "settings.html",
 		"settings_appearance.html", "settings_embed.html", "settings_account.html", "settings_storage.html", "settings_subusers.html",
 	}
 	tmplFS := web.Templates()
 	for _, page := range pages {
 		t := template.New("base.html").Funcs(funcs)
-		t, err := t.ParseFS(tmplFS, "base.html", page)
+		t, err := t.ParseFS(tmplFS, "base.html", "link_options.html", page)
 		if err != nil {
 			logger.Error("Failed to parse template %s: %v", page, err)
 		} else {

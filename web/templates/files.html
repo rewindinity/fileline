@@ -63,6 +63,10 @@
                 {{$tFile := T .Language "File"}}
                 {{$tPrivate := T .Language "Private"}}
                 {{$tPublic := T .Language "Public"}}
+                {{$tExpired := T .Language "Expired"}}
+                {{$tPassword := T .Language "Password"}}
+                {{$tDownloads := T .Language "Downloads"}}
+                {{$tExpires := T .Language "Expires"}}
                 {{$tViewStatistics := T .Language "View Statistics"}}
                 {{$tStatisticsDisabled := T .Language "Statistics Disabled"}}
                 {{$tStats := T .Language "Stats"}}
@@ -92,6 +96,10 @@
                         {{else}}
                         <span class="badge badge-public">{{$tPublic}}</span>
                         {{end}}
+                        {{if .LinkEnded}}<span class="badge badge-ended">{{$tExpired}}</span>{{end}}
+                        {{if .HasLinkPassword}}<span class="badge badge-link">{{$tPassword}}</span>{{end}}
+                        {{if .MaxDownloads}}<span class="badge badge-link" title="{{$tDownloads}}">{{.DownloadCount}}/{{.MaxDownloads}}</span>{{end}}
+                        {{if .ExpiresAt}}<span class="badge badge-link" title="{{$tExpires}}: {{FormatTime .ExpiryTime}} UTC">{{$tExpires}} {{.ExpiryTime.Format "Jan 02"}}</span>{{end}}
                     </td>
                     <td>{{.UploadedAt.Format "Jan 02, 2006 15:04"}}</td>
                     <td style="text-align: right;">

@@ -4849,7 +4849,7 @@ func TestEmbeddedAssetsAndStaticServing(t *testing.T) {
 		"setup.html", "login.html", "login_2fa.html", "reset_password.html", "dashboard.html",
 		"404.html", "edit_file.html", "files.html", "settings.html", "settings_appearance.html",
 		"settings_embed.html", "settings_account.html", "settings_storage.html", "settings_subusers.html",
-		"embed_file.html",
+		"embed_file.html", "gate.html",
 	}
 	for _, tmplName := range expectedTemplates {
 		if _, ok := srv.tmpls[tmplName]; !ok {

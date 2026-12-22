@@ -414,6 +414,9 @@ func (s *Server) settingsActionStorage(w http.ResponseWriter, r *http.Request, u
 		logger.Info("User '%s' changed encryption of new files to %t", user.Username, encryptFiles)
 		s.cfg.EncryptFiles = encryptFiles
 	}
+	if r.FormValue("link_settings_present") == "1" {
+		s.cfg.RandomLinks = r.FormValue("random_links") == "on"
+	}
 	s.cfg.EnsureDrives()
 	_ = s.saveConfigLocked()
 	// Reinit storage & drives

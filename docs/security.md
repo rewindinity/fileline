@@ -35,6 +35,22 @@ if that matters. The server can read every file, because it decrypts them for do
 This is not end-to-end encryption: that would need the key in every link and would end previews,
 embeds and direct links.
 
+## Protected links
+
+Files can have a link password, an expiry date and a download limit, set when uploading or editing.
+
+- Passwords are stored as bcrypt hashes. After 10 wrong tries for a file within 15 minutes an address
+  is locked out of it, after 100 from all addresses together everybody without access is. Changing
+  the password ends access given before.
+- Whoever opened a file can use it for six hours, so that players can seek and downloads can resume.
+  An expiry date ends this at once. A limit of 1 therefore means one visitor, not one transfer, and
+  nobody can stop a visitor from passing on the downloaded file.
+- Files that are deleted automatically go within about five minutes of the expiry date. After the
+  last allowed download they are kept for six more hours.
+- Links made from file names can be guessed. Turn on `random_links` (Settings > Storage) to give new
+  files random ones, or choose it for a single upload.
+- Copies already in a browser or CDN cache from before a password was set can live for up to an hour.
+
 ## Post-quantum TLS
 
 With `ssl` on, FileLine offers the hybrid key exchanges X25519MLKEM768, SecP256r1MLKEM768 and

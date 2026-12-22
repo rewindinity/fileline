@@ -53,6 +53,8 @@ type ChunkUpload struct {
 	CreatedAt     time.Time
 	Staged        storage.StagedUpload
 	EncKey        string // wrapped content key when the upload is encrypted
+	Link          linkOptionsInput
+	LinkPassword  string // bcrypt hash
 }
 
 func (s *Server) configuredChunkSizeBytes() int64 {
@@ -197,6 +199,11 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Custom name too long", http.StatusBadRequest)
 		return
 	}
+	link, err := linkOptionsFromForm(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	urlPath := strings.TrimSpace(r.FormValue("url_path"))
 	explicitURLPath := urlPath != ""
 	if explicitURLPath {
@@ -205,11 +212,11 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		name := originalName
 		if customName != "" {
-			urlPath = slugifyURLPath(customName)
-		} else {
-			urlPath = slugifyURLPath(originalName)
+			name = customName
 		}
+		urlPath = s.defaultURLPath(name, link.RandomURL)
 	}
 
 	isPrivate := r.FormValue("is_private") == "on"
@@ -217,6 +224,22 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	driveID := strings.TrimSpace(r.FormValue("drive_id"))
 	if !s.validateDriveID(driveID) {
 		http.Error(w, "Invalid storage drive", http.StatusBadRequest)
+		return
+	}
+
+	f := &db.File{
+		OriginalName: originalName,
+		CustomName:   customName,
+		URLPath:      urlPath,
+		Size:         actualSize,
+		IsPrivate:    isPrivate,
+		StatsEnabled: statsEnabled,
+		StoragePath:  storageKey,
+		UserID:       user.ID,
+		EncKey:       encKey,
+	}
+	if err := link.apply(r.Context(), f, time.Now()); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -243,18 +266,7 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	f := &db.File{
-		OriginalName: originalName,
-		CustomName:   customName,
-		URLPath:      urlPath,
-		Size:         actualSize,
-		IsPrivate:    isPrivate,
-		StatsEnabled: statsEnabled,
-		StorageType:  actualDriveID,
-		StoragePath:  storageKey,
-		UserID:       user.ID,
-		EncKey:       encKey,
-	}
+	f.StorageType = actualDriveID
 	if !s.recordUpload(w, r, database, st, user, f, explicitURLPath) {
 		return
 	}
@@ -300,9 +312,7 @@ func withinQuota(ctx context.Context, database *sql.DB, user *db.User, size int6
 // because uploads finishing at the same time would otherwise each see the others' space as free. On
 // failure it removes the object, writes the response and returns false.
 func (s *Server) recordUpload(w http.ResponseWriter, r *http.Request, database *sql.DB, st storage.Provider, user *db.User, f *db.File, explicitURLPath bool) bool {
-	lock := &s.quotaLocks[uint(user.ID)%uint(len(s.quotaLocks))]
-	lock.Lock()
-	defer lock.Unlock()
+	defer s.userLock(user.ID)()
 
 	// The client may be gone already; the object must still not stay behind unrecorded.
 	rollback := func() {
@@ -351,6 +361,7 @@ func (s *Server) chunkUploadInitHandler(w http.ResponseWriter, r *http.Request) 
 		CustomName   string `json:"custom_name"`
 		URLPath      string `json:"url_path"`
 		DriveID      string `json:"drive_id"`
+		linkOptionsInput
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		if isMaxBytesError(err) {
@@ -452,6 +463,14 @@ func (s *Server) chunkUploadInitHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Checked now rather than after the whole file was sent.
+	var linkCheck db.File
+	if err := req.linkOptionsInput.apply(r.Context(), &linkCheck, now); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	req.LinkPassword = "" // only the hash is kept
+
 	uploadID := newUploadID()
 	storageKey := newStorageKey()
 
@@ -499,6 +518,8 @@ func (s *Server) chunkUploadInitHandler(w http.ResponseWriter, r *http.Request) 
 		CreatedAt:    now,
 		Staged:       staged,
 		EncKey:       encKey,
+		Link:         req.linkOptionsInput,
+		LinkPassword: linkCheck.LinkPasswordHash,
 	}
 
 	s.chunkMu.Lock()
@@ -806,18 +827,14 @@ func (s *Server) chunkUploadCompleteHandler(w http.ResponseWriter, r *http.Reque
 	urlPath := upload.URLPath
 	explicitURLPath := urlPath != ""
 	if !explicitURLPath {
+		name := upload.OriginalName
 		if upload.CustomName != "" {
-			urlPath = slugifyURLPath(upload.CustomName)
-		} else {
-			urlPath = slugifyURLPath(upload.OriginalName)
+			name = upload.CustomName
 		}
+		urlPath = s.defaultURLPath(name, upload.Link.RandomURL)
 	}
 
 	storageKey := upload.StorageKey
-	if err := upload.Staged.Commit(r.Context(), storageKey, actualSize); err != nil {
-		s.internalError(w, r, "Failed to commit file to storage", err)
-		return
-	}
 	f := &db.File{
 		OriginalName: upload.OriginalName,
 		CustomName:   upload.CustomName,
@@ -829,6 +846,18 @@ func (s *Server) chunkUploadCompleteHandler(w http.ResponseWriter, r *http.Reque
 		StoragePath:  storageKey,
 		UserID:       upload.UserID,
 		EncKey:       upload.EncKey,
+
+		LinkPasswordHash: upload.LinkPassword,
+	}
+	// Validated at init; the time until expiry counts from now, when the link starts to work.
+	if err := upload.Link.apply(r.Context(), f, time.Now()); err != nil {
+		_ = upload.Staged.Abort(r.Context())
+		s.internalError(w, r, "Failed to apply link settings", err)
+		return
+	}
+	if err := upload.Staged.Commit(r.Context(), storageKey, actualSize); err != nil {
+		s.internalError(w, r, "Failed to commit file to storage", err)
+		return
 	}
 	if !s.recordUpload(w, r, database, st, user, f, explicitURLPath) {
 		return
@@ -877,6 +906,7 @@ func (s *Server) runBackgroundJanitor() {
 			return
 		case now := <-ticker.C:
 			s.cleanupExpiredUploads(now)
+			s.deleteExpiredFiles(context.Background(), now)
 		case <-stale.C:
 			s.removeStaleUploads()
 		}

@@ -88,6 +88,16 @@
         {{if not .HasDataKey}}<br /><small class="text-muted">{{ T .Language "Encryption needs a data key of at least 32 characters" }} (data_key / FL_DATA_KEY)</small>{{end}}
       </div>
 
+      <!-- Links of new files -->
+      <div class="form-group">
+        <input type="hidden" name="link_settings_present" value="1" />
+        <label style="display: flex; align-items: center; gap: 0.5rem">
+          <input type="checkbox" id="random_links" name="random_links" style="width: auto" {{if .Config.RandomLinks}}checked{{end}} />
+          {{ T .Language "Give new files random links" }}
+        </label>
+        <small class="text-muted">{{ T .Language "Links made from file names can be guessed. Existing links do not change." }}</small>
+      </div>
+
       <!-- Form Submit Action -->
       <button type="submit" class="btn btn-primary" onclick="prepareDrivesJson()">{{ T .Language "Save Storage Config" }}</button>
     </form>

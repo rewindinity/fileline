@@ -94,7 +94,9 @@ type Config struct {
 	ChunkSizeMB      int    `json:"chunk_size_mb"`
 	ChunksDir        string `json:"chunks_dir,omitempty"`
 	// EncryptFiles encrypts newly uploaded files before they reach a drive (needs DataKey).
-	EncryptFiles    bool   `json:"encrypt_files"`
+	EncryptFiles bool `json:"encrypt_files"`
+	// RandomLinks gives files without a chosen link a random one instead of one made from the name.
+	RandomLinks     bool   `json:"random_links"`
 	Domain          string `json:"domain"` // e.g. "localhost:8080" or "fileline.example.com"
 	Theme           string `json:"theme"`
 	Accent          string `json:"accent"`
@@ -310,6 +312,11 @@ func Load(configPath string, envOnly bool) (*Config, error) {
 	}
 	if v, ok := os.LookupEnv("FL_CHUNKS_DIR"); ok {
 		cfg.ChunksDir = v
+	}
+	if v, ok := os.LookupEnv("FL_RANDOM_LINKS"); ok {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.RandomLinks = b
+		}
 	}
 	if v, ok := os.LookupEnv("FL_ENCRYPT_FILES"); ok {
 		enabled, err := strconv.ParseBool(v)
@@ -639,6 +646,7 @@ type ConfigView struct {
 	ChunkThresholdMB  int         `json:"chunk_threshold_mb"`
 	ChunkSizeMB       int         `json:"chunk_size_mb"`
 	EncryptFiles      bool        `json:"encrypt_files"`
+	RandomLinks       bool        `json:"random_links"`
 	Domain            string      `json:"domain"`
 	Theme             string      `json:"theme"`
 	Accent            string      `json:"accent"`
@@ -713,6 +721,7 @@ func (c *Config) SanitizedView() ConfigView {
 		ChunkThresholdMB:  c.ChunkThresholdMB,
 		ChunkSizeMB:       c.ChunkSizeMB,
 		EncryptFiles:      c.EncryptFiles,
+		RandomLinks:       c.RandomLinks,
 		Domain:            c.Domain,
 		Theme:             c.Theme,
 		Accent:            c.Accent,

@@ -5,10 +5,23 @@ Session required. Quotas (per user) and `max_upload_size_mb` apply to both metho
 ## `POST /upload`: single request
 
 `multipart/form-data` with `file` and the optional fields `custom_name`, `url_path`,
-`is_private` (`on`), `stats_enabled` (`on`), `drive_id`. Answers with a redirect to the dashboard.
+`is_private` (`on`), `stats_enabled` (`on`), `drive_id` and the [link settings](#link-settings).
+Answers with a redirect to the dashboard.
 `413` when too large, `409` when `url_path` is taken, `403` when the quota or drive is not allowed.
 
 The browser switches to chunked uploads for files larger than `chunk_threshold_mb`.
+
+## Link settings
+
+| Field | Meaning |
+|---|---|
+| `expires_in` | Seconds until the link expires, counted from the end of the upload: 60 to 10 years, `0` for never |
+| `max_downloads` | How many visitors can get the file, `0` for unlimited |
+| `link_password` | Password for visitors, 8 to 72 characters. Only a bcrypt hash is stored |
+| `delete_on_expiry` | Delete the file when the link expires or reaches its limit (`on`/`off` in forms, a boolean in JSON) |
+| `random_url` | Random link when `url_path` is empty (`on`/`off` or a boolean). Default: the `random_links` setting |
+
+Invalid values answer `400`.
 
 ## Chunked uploads
 
@@ -23,9 +36,16 @@ The browser switches to chunked uploads for files larger than `chunk_threshold_m
   "stats_enabled": true,
   "custom_name": "",
   "url_path": "",
-  "drive_id": ""
+  "drive_id": "",
+  "expires_in": 604800,
+  "max_downloads": 0,
+  "link_password": "",
+  "delete_on_expiry": false,
+  "random_url": true
 }
 ```
+
+The last five are the optional [link settings](#link-settings).
 
 `total_chunks` must equal `ceil(total_size / chunk_size)`, where the chunk size is
 `chunk_size_mb` (default 10 MB), and be at most 10,000. Answer: `{"upload_id": "..."}`.

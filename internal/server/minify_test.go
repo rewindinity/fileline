@@ -153,6 +153,7 @@ func TestAllTemplatesRenderJS(t *testing.T) {
 		"settings_embed.html",
 		"settings_subusers.html",
 		"embed_file.html",
+		"gate.html",
 		"edit_file.html",
 		"login.html",
 		"login_2fa.html",

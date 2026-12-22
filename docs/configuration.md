@@ -44,6 +44,7 @@ For production environments, reverse proxies, S3 cloud storage, multi-drive arra
   "chunk_threshold_mb": 50,
   "chunk_size_mb": 10,
   "encrypt_files": false,
+  "random_links": false,
   "s3_endpoint": "",
   "s3_region": "",
   "s3_bucket": "",
@@ -104,6 +105,7 @@ For production environments, reverse proxies, S3 cloud storage, multi-drive arra
 | `chunk_threshold_mb` | `integer`  | `50`                     | Files larger than this threshold are uploaded in chunks by the browser.                              |
 | `chunk_size_mb`      | `integer`  | `10`                     | Size of each upload chunk in megabytes.                                                              |
 | `encrypt_files`      | `boolean`  | `false`                  | Encrypts newly uploaded files before they reach a drive. Needs `data_key`. See [security.md](security.md). |
+| `random_links`       | `boolean`  | `false`                  | Gives files without a chosen URL path a random link instead of one made from the file name. Existing links do not change. |
 | `s3_endpoint`        | `string`   | `""`                     | S3 API endpoint URL (for Cloudflare R2, MinIO, AWS S3, Wasabi, B2).                                  |
 | `s3_region`          | `string`   | `""`                     | S3 region (e.g. `auto`, `us-east-1`, `eu-central-1`).                                                |
 | `s3_bucket`          | `string`   | `""`                     | S3 bucket name.                                                                                      |
@@ -141,6 +143,7 @@ All settings can be overridden via environment variables (or configured purely w
 | `FL_CHUNK_THRESHOLD_MB` | `chunk_threshold_mb` | Chunking threshold (MB)                                                    |
 | `FL_CHUNK_SIZE_MB`      | `chunk_size_mb`      | Upload chunk size (MB)                                                     |
 | `FL_ENCRYPT_FILES`      | `encrypt_files`      | Encrypt newly uploaded files (`true`/`false`; anything else stops the start) |
+| `FL_RANDOM_LINKS`       | `random_links`       | Random links for new files (`true`/`false`) |
 | `FL_REVERSE_PROXY`      | `reverse_proxy`      | Enable reverse proxy mode (`true`/`false`)                                 |
 | `FL_TRUSTED_PROXIES`    | `trusted_proxies`    | Comma-separated list of trusted proxy CIDRs                                |
 | `FL_SSL`                | `ssl`                | Enable built-in TLS (`true`/`false`)                                       |

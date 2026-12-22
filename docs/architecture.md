@@ -60,7 +60,11 @@ client ─▶ recovery ─▶ logging ─▶ security headers ─▶ indexing pr
   Private files answer 404 to everyone but the owner and admins.
 - Reads are recorded (device type from the User-Agent, bots separated) by a batching writer, for
   the per-file statistics.
-- A background janitor removes expired chunk uploads and temporary files a crash left behind.
+- Links can have a password, a download limit and an expiry date (`internal/server/links.go`).
+  `serveFileHandler` calls `passGate` before anything else that depends on the file. Its page checks
+  the password, counts the download in one atomic `UPDATE` and sets a signed cookie for the file.
+- A background janitor removes expired chunk uploads, temporary files a crash left behind, and files
+  that are to be deleted when their link ends.
 - With `encrypt_files`, content is encrypted while it is received (`internal/storage/encrypt.go`);
   `files.enc_key` holds the wrapped key and is empty for unencrypted files. See
   [security.md](security.md).

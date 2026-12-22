@@ -1,0 +1,60 @@
+{{/* Expiry, download limit and password of a file's link, shared by the upload and edit forms. */}}
+{{define "link_options"}}
+<input type="hidden" name="link_options_present" value="1">
+<h3 class="text-muted" style="font-size: 1rem; margin: 1.5rem 0 1rem;">{{ T .Language "Link Protection" }}</h3>
+<div class="link-options-grid">
+    <div class="form-group">
+        <label for="expires_in">{{ T .Language "Link expires" }}</label>
+        <select id="expires_in" name="expires_in">
+            {{with .File}}{{if .ExpiresAt}}<option value="" selected>{{ T $.Language "Keep current date" }}</option>{{end}}{{end}}
+            <option value="0">{{ T .Language "Never" }}</option>
+            <option value="3600">{{ T .Language "After 1 hour" }}</option>
+            <option value="86400">{{ T .Language "After 1 day" }}</option>
+            <option value="604800">{{ T .Language "After 7 days" }}</option>
+            <option value="2592000">{{ T .Language "After 30 days" }}</option>
+            <option value="custom" id="expiryCustom">{{ T .Language "On a chosen date" }}</option>
+        </select>
+        <input type="datetime-local" id="expiryDate" aria-label="{{ T .Language "On a chosen date" }}" style="display: none; margin-top: 0.5rem;">
+        {{with .File}}{{if .ExpiresAt}}<small class="text-muted">{{FormatTime .ExpiryTime}} UTC</small>{{end}}{{end}}
+    </div>
+    <div class="form-group">
+        <label for="max_downloads">{{ T .Language "Download limit" }} <span class="text-muted" style="font-weight: 400;">({{ T .Language "0 for unlimited" }})</span></label>
+        <input type="number" id="max_downloads" name="max_downloads" min="0" max="1000000" step="1" value="{{with .File}}{{.MaxDownloads}}{{else}}0{{end}}">
+        {{with .File}}{{if .MaxDownloads}}
+        <label class="link-option-check"><input type="checkbox" name="reset_downloads"> {{ T $.Language "Reset the download counter" }} ({{.DownloadCount}}/{{.MaxDownloads}})</label>
+        {{end}}{{end}}
+    </div>
+    <div class="form-group">
+        <label for="link_password">{{ T .Language "Link password" }} <span class="text-muted" style="font-weight: 400;">({{ T .Language "optional" }})</span></label>
+        <input type="password" id="link_password" name="link_password" minlength="8" maxlength="72" autocomplete="new-password"{{with .File}}{{if .HasLinkPassword}} placeholder="{{ T $.Language "Leave blank to keep the current password" }}"{{end}}{{end}}>
+        {{with .File}}{{if .HasLinkPassword}}
+        <label class="link-option-check"><input type="checkbox" name="remove_link_password"> {{ T $.Language "Remove the password" }}</label>
+        {{end}}{{end}}
+    </div>
+</div>
+<label class="link-option-check"><input type="checkbox" id="delete_on_expiry" name="delete_on_expiry"{{with .File}}{{if .DeleteOnExpiry}} checked{{end}}{{end}}> {{ T .Language "Delete the file when the link expires or reaches its limit" }}</label>
+<p class="text-muted" style="font-size: 0.825rem; margin: 0.5rem 0 1.5rem;">{{ T .Language "Visitors enter the password or confirm the download once. You always have access to your own files." }}</p>
+<script>
+(function () {
+    const select = document.getElementById('expires_in');
+    const custom = document.getElementById('expiryCustom');
+    const date = document.getElementById('expiryDate');
+    select.addEventListener('change', () => {
+        const chosen = select.selectedOptions[0] === custom;
+        date.style.display = chosen ? '' : 'none';
+        date.required = chosen;
+        if (chosen) {
+            const now = new Date();
+            now.setMinutes(now.getMinutes() - now.getTimezoneOffset() + 2);
+            date.min = now.toISOString().slice(0, 16);
+        }
+    });
+    // The server gets seconds from now, so time zones and wrong clocks do not matter.
+    select.form.addEventListener('submit', () => {
+        if (select.selectedOptions[0] === custom) {
+            custom.value = String(Math.round((new Date(date.value) - Date.now()) / 1000));
+        }
+    }, true);
+})();
+</script>
+{{end}}
