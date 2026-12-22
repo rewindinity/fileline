@@ -115,11 +115,21 @@
                 </tr>
             </thead>
             <tbody>
+                {{/* Labels are looked up once here, not once per row */}}
+                {{$tFile := T .Language "File"}}
+                {{$tPrivate := T .Language "Private"}}
+                {{$tPublic := T .Language "Public"}}
+                {{$tViewStatistics := T .Language "View Statistics"}}
+                {{$tStatisticsDisabled := T .Language "Statistics Disabled"}}
+                {{$tStats := T .Language "Stats"}}
+                {{$tEdit := T .Language "Edit"}}
+                {{$tConfirmDelete := T .Language "Are you sure you want to delete this file?"}}
+                {{$tDelete := T .Language "Delete"}}
                 {{range .Files}}
                 <tr>
                     <td>
                         <div class="file-name-cell">
-                            <img src="/static/icons/bxs-file.svg" alt="{{ T $.Language "File" }}">
+                            <img src="/static/icons/bxs-file.svg" alt="{{$tFile}}">
                             {{if .CustomName}}{{.CustomName}}{{else}}{{.OriginalName}}{{end}}
                         </div>
                     </td>
@@ -127,24 +137,24 @@
                     <td>{{FormatSize .Size}}</td>
                     <td>
                         {{if .IsPrivate}}
-                        <span class="badge badge-private">{{ T $.Language "Private" }}</span>
+                        <span class="badge badge-private">{{$tPrivate}}</span>
                         {{else}}
-                        <span class="badge badge-public">{{ T $.Language "Public" }}</span>
+                        <span class="badge badge-public">{{$tPublic}}</span>
                         {{end}}
                     </td>
                     <td>{{.UploadedAt.Format "Jan 02, 2006"}}</td>
                     <td style="text-align: right;">
                         <div class="actions" style="justify-content: flex-end;">
-                            <button type="button" class="icon-btn" data-file-id="{{.ID}}" data-file-name="{{if .CustomName}}{{.CustomName}}{{else}}{{.OriginalName}}{{end}}" onclick="openStatsModal(this)" title="{{if .StatsEnabled}}{{ T $.Language "View Statistics" }}{{else}}{{ T $.Language "Statistics Disabled" }}{{end}}" {{if not .StatsEnabled}}style="opacity: 0.45;"{{end}}>
-                                <img src="/static/icons/bx-data.svg" alt="{{ T $.Language "Stats" }}">
+                            <button type="button" class="icon-btn" data-file-id="{{.ID}}" data-file-name="{{if .CustomName}}{{.CustomName}}{{else}}{{.OriginalName}}{{end}}" onclick="openStatsModal(this)" title="{{if .StatsEnabled}}{{$tViewStatistics}}{{else}}{{$tStatisticsDisabled}}{{end}}" {{if not .StatsEnabled}}style="opacity: 0.45;"{{end}}>
+                                <img src="/static/icons/bx-data.svg" alt="{{$tStats}}">
                             </button>
-                            <a href="/edit?id={{.ID}}" class="icon-btn" title="{{ T $.Language "Edit" }}">
-                                <img src="/static/icons/bxs-edit.svg" alt="{{ T $.Language "Edit" }}">
+                            <a href="/edit?id={{.ID}}" class="icon-btn" title="{{$tEdit}}">
+                                <img src="/static/icons/bxs-edit.svg" alt="{{$tEdit}}">
                             </a>
-                            <form method="POST" action="/delete" style="margin: 0; display: inline-block;" onsubmit="return confirm('{{ T $.Language "Are you sure you want to delete this file?" }}')">
+                            <form method="POST" action="/delete" style="margin: 0; display: inline-block;" onsubmit="return confirm('{{$tConfirmDelete}}')">
                                 <input type="hidden" name="id" value="{{.ID}}">
-                                <button type="submit" class="icon-btn" title="{{ T $.Language "Delete" }}">
-                                    <img src="/static/icons/bxs-trash.svg" alt="{{ T $.Language "Delete" }}">
+                                <button type="submit" class="icon-btn" title="{{$tDelete}}">
+                                    <img src="/static/icons/bxs-trash.svg" alt="{{$tDelete}}">
                                 </button>
                             </form>
                         </div>
@@ -515,14 +525,19 @@
                 if (!initRes.ok) throw new Error(await initRes.text());
                 const { upload_id } = await initRes.json();
                 
-                for (let i = 0; i < totalChunks; i++) {
-                    progressStatus.innerText = '{{ T .Language "Uploading chunk" }} ' + (i + 1) + ' {{ T .Language "of" }} ' + totalChunks + '...';
-                    progressBar.style.width = `${5 + (90 * (i / totalChunks))}%`;
-                    
+                // Progress is tracked per chunk because several can be in flight at once.
+                const chunkProgress = new Array(totalChunks).fill(0);
+                let progressSum = 0;
+                let chunksDone = 0;
+                const setChunkProgress = (i, fraction) => {
+                    progressSum += fraction - chunkProgress[i];
+                    chunkProgress[i] = fraction;
+                    progressBar.style.width = `${5 + (90 * (progressSum / totalChunks))}%`;
+                };
+                const uploadChunk = async (i) => {
+                    progressStatus.innerText = '{{ T .Language "Uploading chunk" }} ' + (chunksDone + 1) + ' {{ T .Language "of" }} ' + totalChunks + '...';
                     const start = i * chunkSize;
                     const end = Math.min(start + chunkSize, file.size);
-                    const base = 5 + (90 * (i / totalChunks));
-                    const span = 90 / totalChunks;
                     await xhrPostRetry(
                         '/api/upload/chunk?upload_id=' + encodeURIComponent(upload_id) + '&chunk_index=' + i,
                         async () => {
@@ -533,11 +548,34 @@
                             formData.append('chunk', new Blob([buf]), 'chunk');
                             return formData;
                         },
-                        (loaded, total) => { progressBar.style.width = `${base + span * (loaded / total)}%`; },
+                        (loaded, total) => { setChunkProgress(i, loaded / total); },
                         3
                     ).catch(e => { throw new Error('{{ T .Language "Failed to upload chunk" }} ' + i + ': ' + e.message); });
-                }
-                
+                    chunksDone++;
+                    setChunkProgress(i, 1);
+                };
+
+                // The first chunk measures the link. Only a fast one gets parallel chunks: on a slow link
+                // they would share the bandwidth and could each exceed the server's time limit. Chunks are
+                // held in memory while they are sent, so large ones are never sent in parallel.
+                const firstStarted = Date.now();
+                await uploadChunk(0);
+                const fastLink = Date.now() - firstStarted < 5000;
+                const parallelChunks = fastLink && chunkSize * 3 <= 64 * 1024 * 1024 ? 3 : 1;
+                let nextChunk = 1;
+                let uploadFailed = false;
+                const uploadWorker = async () => {
+                    while (!uploadFailed && nextChunk < totalChunks) {
+                        try {
+                            await uploadChunk(nextChunk++);
+                        } catch (e) {
+                            uploadFailed = true;
+                            throw e;
+                        }
+                    }
+                };
+                await Promise.all(Array.from({ length: parallelChunks }, uploadWorker));
+
                 progressStatus.innerText = '{{ T .Language "Finalizing upload..." }}';
                 progressBar.style.width = '98%';
                 

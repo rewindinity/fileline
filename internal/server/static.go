@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"fileline/internal/logger"
 	"fileline/web"
@@ -148,12 +149,21 @@ func (s *Server) staticHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=86400")
+	s.serveStaticAsset(w, r, asset)
+}
+
+// serveStaticAsset writes a cached asset with ETag validation. The caller sets Cache-Control.
+func (s *Server) serveStaticAsset(w http.ResponseWriter, r *http.Request, asset *cachedStaticAsset) {
+	if asset == nil {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("ETag", asset.etag)
 	w.Header().Set("Vary", "Accept-Encoding")
 	w.Header().Set("Content-Type", asset.contentType)
 
 	// Conditional HTTP request (304 Not Modified)
-	if match := r.Header.Get("If-None-Match"); match != "" && match == asset.etag {
+	if r.Header.Get("If-None-Match") != "" && isNotModified(r, asset.etag, time.Time{}) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

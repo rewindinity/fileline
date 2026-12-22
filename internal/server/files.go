@@ -371,8 +371,19 @@ func isNotModified(r *http.Request, etag string, lastModified time.Time) bool {
 const presignedURLTTL = time.Hour
 
 func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
-	if user, ok := s.parseSession(r); ok && user != nil {
-		r = r.WithContext(withUser(r.Context(), user))
+	// The session costs a JWT check and a query, and the bytes of a public file do not depend on it:
+	// resolve it only for private files, rendered pages and debug logs.
+	loadSession := func() {
+		if user, ok := s.parseSession(r); ok && user != nil {
+			r = r.WithContext(withUser(r.Context(), user))
+		}
+	}
+	notFound := func() {
+		loadSession()
+		s.render404(w, r)
+	}
+	if logger.IsDebug() {
+		loadSession()
 	}
 
 	if r.Method == http.MethodOptions {
@@ -387,7 +398,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 
 	urlPath := strings.TrimPrefix(r.URL.Path, "/f/")
 	if urlPath == "" {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 
@@ -398,23 +409,26 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 
 	f, err := db.GetFileByURL(r.Context(), database, urlPath)
 	if err != nil {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 
 	if f.IsPrivate {
+		loadSession()
 		user, _ := userFrom(r.Context())
 		if user == nil || (user.ID != f.UserID && user.Role != "admin") {
-			s.render404(w, r)
+			notFound()
 			return
 		}
 	}
 
-	isRaw := r.URL.Query().Get("raw") == "1" || r.URL.Query().Get("download") == "1"
-	isDownload := r.URL.Query().Get("download") == "1"
+	query := r.URL.Query()
+	isDownload := query.Get("download") == "1"
+	isRaw := isDownload || query.Get("raw") == "1"
 
+	// The owner's embed settings only matter for the preview page and for counting reads.
 	var owner *db.User
-	if database != nil {
+	if !isRaw || (f.StatsEnabled && r.Method == http.MethodGet) {
 		owner, _ = db.GetUserByID(r.Context(), database, f.UserID)
 	}
 	embedEnabled := false
@@ -449,6 +463,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	mediaType, mimeType := detectMediaInfo(nameForExt)
 
 	if embedEnabled && !isRaw {
+		loadSession()
 		baseURL := requestBaseURL(r, cfg)
 		escapedPath := url.PathEscape(f.URLPath)
 		pageURL := fmt.Sprintf("%s/f/%s", baseURL, escapedPath)
@@ -494,7 +509,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	st := s.getProvider(f.StorageType)
 	s.mu.RUnlock()
 	if st == nil {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 
@@ -503,7 +518,9 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	if f.CustomName != "" {
 		downloadName = f.CustomName
 	}
-	logger.Debug("Serving file: '/f/%s' (id=%d, original_name='%s', size=%s)", urlPath, f.ID, downloadName, logger.FormatBytes(f.Size))
+	if logger.IsDebug() {
+		logger.Debug("Serving file: '/f/%s' (id=%d, original_name='%s', size=%s)", urlPath, f.ID, downloadName, logger.FormatBytes(f.Size))
+	}
 
 	disposition := "attachment"
 	servedMime := "application/octet-stream"
@@ -549,14 +566,14 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Cache-Control", fileCacheControl(f))
 
-	dw := newDeadlineExtendingResponseWriter(w, transferBudget(f.Size))
+	dw := newDeadlineExtendingResponseWriter(w, r, transferBudget(f.Size))
 
 	// Fast path for seekable storage (e.g. LocalProvider): http.ServeContent handles
 	// Range, If-Range, If-Modified-Since, If-None-Match, HEAD, and sendfile(2) zero-copy.
 	if sp, ok := st.(storage.SeekableProvider); ok {
 		rsc, err := sp.Open(r.Context(), f.StoragePath)
 		if err != nil {
-			s.render404(w, r)
+			notFound()
 			return
 		}
 		defer rsc.Close()
@@ -581,7 +598,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead {
 			ro, err := rp.Head(r.Context(), f.StoragePath)
 			if err != nil {
-				s.render404(w, r)
+				notFound()
 				return
 			}
 			size := ro.ContentLength
@@ -597,7 +614,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 		rangeHeader := strings.TrimSpace(r.Header.Get("Range"))
 		ro, err := rp.GetRange(r.Context(), f.StoragePath, rangeHeader)
 		if err != nil {
-			s.render404(w, r)
+			notFound()
 			return
 		}
 		defer ro.Body.Close()
@@ -630,7 +647,7 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	reader, err := st.Get(r.Context(), f.StoragePath)
 	if err != nil {
-		s.render404(w, r)
+		notFound()
 		return
 	}
 	defer reader.Close()

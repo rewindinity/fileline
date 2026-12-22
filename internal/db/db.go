@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -118,9 +119,11 @@ func InitDB(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 			db.SetConnMaxLifetime(0)
 			db.SetConnMaxIdleTime(0)
 		} else {
-			// SQLite allows only one concurrent writer; a small pool (4) serves concurrent WAL readers while avoiding 25-way writer lock contention
-			db.SetMaxOpenConns(4)
-			db.SetMaxIdleConns(4)
+			// WAL readers run in parallel, so the pool follows the CPU count. SQLite allows only one
+			// writer though: past 8 connections waiting writers get long tail latencies.
+			conns := min(max(runtime.GOMAXPROCS(0), 4), 8)
+			db.SetMaxOpenConns(conns)
+			db.SetMaxIdleConns(conns)
 			db.SetConnMaxLifetime(30 * time.Minute)
 			db.SetConnMaxIdleTime(5 * time.Minute)
 		}
@@ -134,6 +137,9 @@ func InitDB(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("failed to ping database: %w", err)
+	}
+	if cfg.DBType == "sqlite" {
+		enableStmtCache(db)
 	}
 	return db, nil
 }

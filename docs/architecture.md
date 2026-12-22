@@ -54,6 +54,19 @@ client ─▶ recovery ─▶ logging ─▶ security headers ─▶ indexing pr
   the per-file statistics.
 - A background janitor removes expired chunk uploads.
 
+## Performance notes
+
+- **Downloads** from local drives over plain HTTP/1.1 (the usual setup behind a reverse proxy) use
+  `sendfile(2)`. Every `http.ResponseWriter` wrapper on that path must implement `io.ReaderFrom`,
+  otherwise the bytes silently go through user space again.
+- **Sessions** are resolved for private files and rendered pages only: the bytes of a public file do
+  not depend on who asks.
+- **SQLite** queries with constant text run through a prepared statement cache
+  (`internal/db/stmtcache.go`). Never pass it a query with values formatted into the text.
+- **The 404 and login pages** of visitors who are not logged in are cached as finished bytes. The
+  cache key (`guestPageKey`) contains every setting those templates use; extend it with them.
+- **S3** requests must know their `Content-Length`: pass seekable readers or declare the size.
+
 ## Storage drives
 
 The primary storage (`storage_type`) plus any number of extra `drives` (local or S3). Admins can

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,15 +70,31 @@ func (s *Server) createStagedUpload(ctx context.Context, st storage.Provider, up
 	return storage.NewDiskFallbackStagedUpload(chunkBaseDir(), uploadID, storageKey, totalSize, st)
 }
 
-type countingReader struct {
-	r io.Reader
-	n int64
+// uploadReadBufferBytes sizes the reads from the client connection for file bodies. mime/multipart
+// reads through a fixed 4 KiB buffer, which would otherwise mean one read syscall per 4 KiB.
+const uploadReadBufferBytes = 256 << 10
+
+var uploadReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, uploadReadBufferBytes) },
 }
 
-func (cr *countingReader) Read(p []byte) (int, error) {
-	n, err := cr.r.Read(p)
-	cr.n += int64(n)
-	return n, err
+type bufferedBody struct {
+	*bufio.Reader
+	io.Closer
+}
+
+// bufferUploadBody puts a large pooled read buffer in front of r.Body. Call the returned function
+// once the body is no longer read.
+func bufferUploadBody(r *http.Request) (release func()) {
+	br := uploadReaderPool.Get().(*bufio.Reader)
+	orig := r.Body
+	br.Reset(orig)
+	r.Body = bufferedBody{Reader: br, Closer: orig}
+	return func() {
+		r.Body = orig
+		br.Reset(nil)
+		uploadReaderPool.Put(br)
+	}
 }
 
 func isMaxBytesError(err error) bool {
@@ -108,7 +125,10 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxSize+(1<<20))
 	}
 
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
+	releaseBody := bufferUploadBody(r)
+	err := r.ParseMultipartForm(8 << 20)
+	releaseBody()
+	if err != nil {
 		if isMaxBytesError(err) {
 			http.Error(w, "File exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 			return
@@ -179,9 +199,8 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	database := s.db
 	s.mu.RUnlock()
-	var currentUsed int64
 	if user.StorageQuotaMB > 0 {
-		currentUsed, _ = db.GetUserTotalStorage(r.Context(), database, user.ID)
+		currentUsed, _ := db.GetUserTotalStorage(r.Context(), database, user.ID)
 		if currentUsed+header.Size > int64(user.StorageQuotaMB)*1024*1024 {
 			logger.Action("User '%s' upload rejected: quota exceeded for file '%s' (%s)", username, originalName, logger.FormatBytes(header.Size))
 			http.Error(w, "Storage quota exceeded", http.StatusForbidden)
@@ -192,26 +211,14 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	// Storage key is random and never derived from the client-supplied name
 	storageKey := newStorageKey()
 
-	var reader io.Reader = file
-	if maxSize > 0 {
-		reader = io.LimitReader(file, maxSize+1)
-	}
-	cr := &countingReader{r: reader}
-	if err := st.Save(r.Context(), storageKey, cr); err != nil {
+	// header.Size was measured while parsing the form (it is not client-supplied) and already checked
+	// against the limits above. Passing the bare file lets local storage use copy_file_range(2) and
+	// lets S3 learn the object size, which it needs for a Content-Length.
+	if err := st.Save(r.Context(), storageKey, file); err != nil {
 		s.internalError(w, r, "Failed to save file to storage", err)
 		return
 	}
-	actualSize := cr.n
-	if maxSize > 0 && actualSize > maxSize {
-		_ = st.Delete(r.Context(), storageKey)
-		http.Error(w, "File exceeds maximum allowed size", http.StatusBadRequest)
-		return
-	}
-	if user.StorageQuotaMB > 0 && currentUsed+actualSize > int64(user.StorageQuotaMB)*1024*1024 {
-		_ = st.Delete(r.Context(), storageKey)
-		http.Error(w, "Storage quota exceeded", http.StatusForbidden)
-		return
-	}
+	actualSize := header.Size
 
 	f := &db.File{
 		OriginalName: originalName,
@@ -430,6 +437,7 @@ func (s *Server) chunkUploadHandler(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Now().Add(chunkBudget))
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxChunkBytes+(1<<20))
+	defer bufferUploadBody(r)()
 	mr, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "Invalid multipart form", http.StatusBadRequest)

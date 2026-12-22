@@ -37,7 +37,7 @@ func Migrate(ctx context.Context, db *sql.DB, dbType string) error {
 			device_type TEXT NOT NULL,
 			read_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
-		CREATE INDEX IF NOT EXISTS idx_file_reads_file_at ON file_reads(file_id, read_at);
+		CREATE INDEX IF NOT EXISTS idx_file_reads_file_at_device ON file_reads(file_id, read_at, device_type);
 		CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at);`
 	case "postgres":
 		query = `
@@ -66,7 +66,7 @@ func Migrate(ctx context.Context, db *sql.DB, dbType string) error {
 			device_type VARCHAR(32) NOT NULL,
 			read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
-		CREATE INDEX IF NOT EXISTS idx_file_reads_file_at ON file_reads(file_id, read_at);
+		CREATE INDEX IF NOT EXISTS idx_file_reads_file_at_device ON file_reads(file_id, read_at, device_type);
 		CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at);`
 	default:
 		return fmt.Errorf("unsupported db type for migrations: %s", dbType)
@@ -94,9 +94,11 @@ func Migrate(ctx context.Context, db *sql.DB, dbType string) error {
 		db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS file_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, device_type TEXT NOT NULL, read_at DATETIME DEFAULT CURRENT_TIMESTAMP)")
 		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_files_user_uploaded ON files(user_id, uploaded_at DESC, id DESC)")
 		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_files_uploaded ON files(uploaded_at DESC, id DESC)")
-		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_file_reads_file_at ON file_reads(file_id, read_at)")
+		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_files_user_size ON files(user_id, size)")
 		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at)")
 		db.ExecContext(ctx, "DROP INDEX IF EXISTS idx_file_reads_file_id")
+		// Superseded by idx_file_reads_file_at_device (created above), which has the same prefix.
+		db.ExecContext(ctx, "DROP INDEX IF EXISTS idx_file_reads_file_at")
 	} else if dbType == "postgres" {
 		db.ExecContext(ctx, "ALTER TABLE users ADD COLUMN totp_secret VARCHAR(255) DEFAULT ''")
 		db.ExecContext(ctx, "ALTER TABLE users ADD COLUMN webauthn_data TEXT DEFAULT '[]'")
@@ -113,9 +115,11 @@ func Migrate(ctx context.Context, db *sql.DB, dbType string) error {
 		db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS file_reads (id SERIAL PRIMARY KEY, file_id INTEGER NOT NULL, device_type VARCHAR(32) NOT NULL, read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
 		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_files_user_uploaded ON files(user_id, uploaded_at DESC, id DESC)")
 		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_files_uploaded ON files(uploaded_at DESC, id DESC)")
-		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_file_reads_file_at ON file_reads(file_id, read_at)")
+		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_files_user_size ON files(user_id, size)")
 		db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at)")
 		db.ExecContext(ctx, "DROP INDEX IF EXISTS idx_file_reads_file_id")
+		// Superseded by idx_file_reads_file_at_device (created above), which has the same prefix.
+		db.ExecContext(ctx, "DROP INDEX IF EXISTS idx_file_reads_file_at")
 	}
 
 	return nil

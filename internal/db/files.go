@@ -57,7 +57,7 @@ func InsertFile(ctx context.Context, db *sql.DB, f *File) error {
 func GetFileByURL(ctx context.Context, db *sql.DB, urlPath string) (*File, error) {
 	f := &File{}
 	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled FROM files WHERE url_path = $1`
-	err := db.QueryRowContext(ctx, query, urlPath).Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size,
+	err := queryRowCached(ctx, db, query, urlPath).Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size,
 		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled)
 	if err != nil {
 		return nil, err
@@ -217,13 +217,14 @@ func GetFilesPage(ctx context.Context, database *sql.DB, opts FilePageOpts) (*Fi
 	query := fmt.Sprintf(`SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled
 						FROM files %s ORDER BY uploaded_at DESC, id DESC LIMIT %d`, whereSQL, limit+1)
 
-	rows, err := database.QueryContext(ctx, query, args...)
+	// Values are always bound as arguments and limit is clamped, so the set of query texts is small.
+	rows, err := queryCached(ctx, database, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var files []*File
+	files := make([]*File, 0, limit+1)
 	for rows.Next() {
 		f := &File{}
 		if err := rows.Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size, &f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled); err != nil {
@@ -298,7 +299,7 @@ func GetAllStoragePaths(ctx context.Context, database *sql.DB) (map[string]bool,
 func GetFileByID(ctx context.Context, db *sql.DB, id int) (*File, error) {
 	f := &File{}
 	query := `SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled FROM files WHERE id = $1`
-	err := db.QueryRowContext(ctx, query, id).Scan(
+	err := queryRowCached(ctx, db, query, id).Scan(
 		&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size,
 		&f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled)
 	if err != nil {
@@ -313,52 +314,20 @@ func UpdateFile(ctx context.Context, db *sql.DB, id int, customName, urlPath str
 	return err
 }
 
-// GetRecentFiles retrieves the N most recent files with aggregated read counts
+// GetRecentFiles retrieves the N most recent files, optionally of a single user. Read counts are not
+// filled in: use GetFileStats for those.
 func GetRecentFiles(ctx context.Context, db *sql.DB, limit, userID int) ([]*File, error) {
-	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
-	var query string
-	var rows *sql.Rows
-	var err error
-	if userID > 0 {
-		query = `WITH page AS (
-			SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled
-			FROM files WHERE user_id = $1 ORDER BY uploaded_at DESC LIMIT $2
-		)
-		SELECT page.id, page.original_name, page.custom_name, page.url_path, page.size, page.is_private, page.storage_type, page.storage_path, page.user_id, page.uploaded_at, page.stats_enabled,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id) AS total_reads,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id AND r.read_at >= $3) AS reads_24h
-		FROM page ORDER BY page.uploaded_at DESC`
-		rows, err = db.QueryContext(ctx, query, userID, limit, cutoff)
-	} else {
-		query = `WITH page AS (
-			SELECT id, original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, uploaded_at, stats_enabled
-			FROM files ORDER BY uploaded_at DESC LIMIT $1
-		)
-		SELECT page.id, page.original_name, page.custom_name, page.url_path, page.size, page.is_private, page.storage_type, page.storage_path, page.user_id, page.uploaded_at, page.stats_enabled,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id) AS total_reads,
-			(SELECT COUNT(*) FROM file_reads r WHERE r.file_id = page.id AND r.read_at >= $2) AS reads_24h
-		FROM page ORDER BY page.uploaded_at DESC`
-		rows, err = db.QueryContext(ctx, query, limit, cutoff)
-	}
+	page, err := GetFilesPage(ctx, db, FilePageOpts{UserID: userID, Limit: limit})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var files []*File
-	for rows.Next() {
-		f := &File{}
-		if err := rows.Scan(&f.ID, &f.OriginalName, &f.CustomName, &f.URLPath, &f.Size, &f.IsPrivate, &f.StorageType, &f.StoragePath, &f.UserID, &f.UploadedAt, &f.StatsEnabled, &f.TotalReads, &f.Reads24h); err != nil {
-			return nil, err
-		}
-		files = append(files, f)
-	}
-	return files, rows.Err()
+	return page.Files, nil
 }
 
 // GetUserTotalStorage retrieves the total sum of file sizes for a specific user
 func GetUserTotalStorage(ctx context.Context, database *sql.DB, userID int) (int64, error) {
 	var total sql.NullInt64
-	err := database.QueryRowContext(ctx, "SELECT SUM(size) FROM files WHERE user_id = $1", userID).Scan(&total)
+	err := queryRowCached(ctx, database, "SELECT SUM(size) FROM files WHERE user_id = $1", userID).Scan(&total)
 	if err != nil {
 		return 0, err
 	}
@@ -443,61 +412,54 @@ func ResetFileStats(ctx context.Context, database *sql.DB, fileID int) error {
 	return err
 }
 
-// GetFileStats aggregates and returns all reading statistics for a file
+// GetFileStats aggregates and returns all reading statistics for a file in a single scan of the
+// covering index idx_file_reads_file_at_device.
 func GetFileStats(ctx context.Context, database *sql.DB, fileID int) (*FileStats, error) {
 	stats := &FileStats{}
 
-	var totalReads int64
-	var lastReadRaw interface{}
-	err := database.QueryRowContext(ctx, "SELECT COUNT(*), MAX(read_at) FROM file_reads WHERE file_id = $1", fileID).Scan(&totalReads, &lastReadRaw)
-	if err != nil {
-		return nil, err
-	}
-	stats.TotalReads = totalReads
-	stats.LastReadAt = parseDBTime(lastReadRaw)
-	if totalReads == 0 {
-		return stats, nil
-	}
-
 	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
-	var reads24h int64
-	err = database.QueryRowContext(ctx, "SELECT COUNT(*) FROM file_reads WHERE file_id = $1 AND read_at >= $2", fileID, cutoff).Scan(&reads24h)
-	if err != nil {
-		return nil, err
-	}
-	stats.Reads24h = reads24h
-
-	rows, err := database.QueryContext(ctx, "SELECT device_type, COUNT(*) FROM file_reads WHERE file_id = $1 GROUP BY device_type", fileID)
+	rows, err := queryCached(ctx, database, `SELECT device_type, COUNT(*), SUM(CASE WHEN read_at >= $1 THEN 1 ELSE 0 END), MAX(read_at)
+		FROM file_reads WHERE file_id = $2 GROUP BY device_type`, cutoff, fileID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var mobileCount, pcCount, tabletCount, botCount, unknownCount int64
+	var totalReads, mobileCount, pcCount, tabletCount, botCount, unknownCount int64
 	for rows.Next() {
 		var devType string
-		var count int64
-		if err := rows.Scan(&devType, &count); err != nil {
+		var count, recent int64
+		var lastReadRaw interface{}
+		if err := rows.Scan(&devType, &count, &recent, &lastReadRaw); err != nil {
 			return nil, err
+		}
+		totalReads += count
+		stats.Reads24h += recent
+		if last := parseDBTime(lastReadRaw); last != nil && (stats.LastReadAt == nil || last.After(*stats.LastReadAt)) {
+			stats.LastReadAt = last
 		}
 		switch strings.ToLower(devType) {
 		case "mobile":
-			mobileCount = count
+			mobileCount += count
 		case "pc":
-			pcCount = count
+			pcCount += count
 		case "tablet":
-			tabletCount = count
+			tabletCount += count
 		case "bot":
-			botCount = count
+			botCount += count
 		default:
 			unknownCount += count
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	stats.TotalReads = totalReads
+	if totalReads == 0 {
+		return stats, nil
+	}
 
 	calcPct := func(c int64) float64 {
-		if totalReads == 0 {
-			return 0.0
-		}
 		return (float64(c) / float64(totalReads)) * 100.0
 	}
 

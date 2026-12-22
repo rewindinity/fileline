@@ -141,6 +141,8 @@ paths:
           description: Image.
           content:
             image/*: {schema: {type: string, format: binary}}
+        "304":
+          description: Not modified (`If-None-Match`).
   /favicon.ico:
     get:
       tags: [Public]

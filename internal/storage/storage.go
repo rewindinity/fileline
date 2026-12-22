@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -223,9 +224,48 @@ func (p *LocalProvider) Rename(ctx context.Context, oldKey string, newKey string
 
 var copyBufPool = sync.Pool{
 	New: func() any {
-		b := make([]byte, 64*1024)
+		b := make([]byte, 256*1024)
 		return &b
 	},
+}
+
+// writeAtFrom streams r into f starting at offset. It stops after maxBytes+1 bytes when maxBytes > 0,
+// so callers can detect oversized chunks. The buffer is filled before each write because multipart
+// readers return at most 4 KiB at a time.
+func writeAtFrom(ctx context.Context, f *os.File, offset int64, r io.Reader, maxBytes int64) (int64, error) {
+	bufPtr := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bufPtr)
+
+	if maxBytes > 0 {
+		r = io.LimitReader(r, maxBytes+1)
+	}
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		buf := *bufPtr
+		filled := 0
+		var rErr error
+		for filled < len(buf) && rErr == nil {
+			var n int
+			n, rErr = r.Read(buf[filled:])
+			filled += n
+		}
+		if filled > 0 {
+			nw, wErr := f.WriteAt(buf[:filled], offset+total)
+			total += int64(nw)
+			if wErr != nil {
+				return total, fmt.Errorf("failed to write chunk at offset %d: %w", offset+total, wErr)
+			}
+		}
+		if rErr != nil {
+			if errors.Is(rErr, io.EOF) {
+				return total, nil
+			}
+			return total, rErr
+		}
+	}
 }
 
 func (p *LocalProvider) CreateStaged(ctx context.Context, uploadID string, storageKey string, totalSize int64, chunkSize int64) (StagedUpload, error) {
@@ -285,43 +325,7 @@ func (l *localStagedUpload) WriteChunk(ctx context.Context, chunkIndex int, offs
 		l.mu.Unlock()
 	}()
 
-	bufPtr := copyBufPool.Get().(*[]byte)
-	buf := *bufPtr
-	defer copyBufPool.Put(bufPtr)
-
-	var totalWritten int64
-	limit := maxBytes
-	if limit > 0 {
-		limit = maxBytes + 1
-	}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return totalWritten, err
-		}
-		readSize := len(buf)
-		if limit > 0 && int64(readSize) > limit-totalWritten {
-			readSize = int(limit - totalWritten)
-			if readSize <= 0 {
-				break
-			}
-		}
-		nr, rErr := r.Read(buf[:readSize])
-		if nr > 0 {
-			nw, wErr := f.WriteAt(buf[:nr], offset+totalWritten)
-			totalWritten += int64(nw)
-			if wErr != nil {
-				return totalWritten, fmt.Errorf("failed to write chunk at offset %d: %w", offset+totalWritten, wErr)
-			}
-		}
-		if rErr != nil {
-			if errors.Is(rErr, io.EOF) {
-				break
-			}
-			return totalWritten, rErr
-		}
-	}
-	return totalWritten, nil
+	return writeAtFrom(ctx, f, offset, r, maxBytes)
 }
 
 func (l *localStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error {
@@ -447,43 +451,7 @@ func (d *DiskFallbackStagedUpload) WriteChunk(ctx context.Context, chunkIndex in
 		d.mu.Unlock()
 	}()
 
-	bufPtr := copyBufPool.Get().(*[]byte)
-	buf := *bufPtr
-	defer copyBufPool.Put(bufPtr)
-
-	var totalWritten int64
-	limit := maxBytes
-	if limit > 0 {
-		limit = maxBytes + 1
-	}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return totalWritten, err
-		}
-		readSize := len(buf)
-		if limit > 0 && int64(readSize) > limit-totalWritten {
-			readSize = int(limit - totalWritten)
-			if readSize <= 0 {
-				break
-			}
-		}
-		nr, rErr := r.Read(buf[:readSize])
-		if nr > 0 {
-			nw, wErr := f.WriteAt(buf[:nr], offset+totalWritten)
-			totalWritten += int64(nw)
-			if wErr != nil {
-				return totalWritten, fmt.Errorf("failed to write chunk at offset %d: %w", offset+totalWritten, wErr)
-			}
-		}
-		if rErr != nil {
-			if errors.Is(rErr, io.EOF) {
-				break
-			}
-			return totalWritten, rErr
-		}
-	}
-	return totalWritten, nil
+	return writeAtFrom(ctx, f, offset, r, maxBytes)
 }
 
 func (d *DiskFallbackStagedUpload) Commit(ctx context.Context, storageKey string, expectedSize int64) error {
@@ -621,10 +589,21 @@ func buildS3Client(ctx context.Context, endpoint, region, bucket, accessKey, sec
 		normProto = "https"
 	}
 
+	// All traffic goes to one host, so the default of 2 idle connections per host would mean a new
+	// TCP+TLS handshake for most concurrent requests.
 	tr := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns:          128,
+		MaxIdleConnsPerHost:   128,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		ReadBufferSize:        64 << 10,
+		WriteBufferSize:       64 << 10,
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: skipSSLVerify,
+			ClientSessionCache: tls.NewLRUClientSessionCache(64),
 		},
 	}
 	httpClient := &http.Client{
@@ -869,6 +848,7 @@ func (p *S3Provider) CreateStaged(ctx context.Context, uploadID string, storageK
 				key:       storageKey,
 				uploadID:  *out.UploadId,
 				totalSize: totalSize,
+				chunkSize: chunkSize,
 				parts:     make(map[int]string),
 			}
 			s.cond = sync.NewCond(&s.mu)
@@ -892,6 +872,7 @@ type s3MultipartStagedUpload struct {
 	key       string
 	uploadID  string
 	totalSize int64
+	chunkSize int64
 	parts     map[int]string
 	closed    bool
 	active    int
@@ -929,15 +910,21 @@ func (s *s3MultipartStagedUpload) WriteChunk(ctx context.Context, chunkIndex int
 		limit = maxBytes + 1
 	}
 	cr := &s3CountingReader{r: io.LimitReader(r, limit)}
-	opCtx, cancel := s3Context(ctx)
-	defer cancel()
-	out, err := s.client.UploadPart(opCtx, &s3.UploadPartInput{
+	in := &s3.UploadPartInput{
 		Bucket:     aws.String(s.bucket),
 		Key:        aws.String(s.key),
 		UploadId:   aws.String(s.uploadID),
 		PartNumber: &partNum,
 		Body:       cr,
-	})
+	}
+	// The part is streamed, so its size must be declared: without it the request uses
+	// "Transfer-Encoding: chunked", which S3 does not accept. A part of any other size fails here.
+	if size := min(s.chunkSize, s.totalSize-offset); size > 0 {
+		in.ContentLength = aws.Int64(size)
+	}
+	opCtx, cancel := s3Context(ctx)
+	defer cancel()
+	out, err := s.client.UploadPart(opCtx, in)
 	if err != nil {
 		return cr.n, err
 	}

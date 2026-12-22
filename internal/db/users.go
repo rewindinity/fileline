@@ -124,7 +124,7 @@ func GetUserByUsername(ctx context.Context, db *sql.DB, username string) (*User,
 	u := &User{Username: username, EmbedConfig: DefaultEmbedConfig()}
 	var totp, webauthn, theme, accent, language, recoveryCodeHash, embedConfig sql.NullString
 	var quota, lastStep, sessionVer sql.NullInt64
-	err := db.QueryRowContext(ctx, "SELECT id, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, language, recovery_code_hash, embed_config, last_totp_step, COALESCE(session_version, 0) FROM users WHERE username = $1", username).
+	err := queryRowCached(ctx, db, "SELECT id, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, language, recovery_code_hash, embed_config, last_totp_step, COALESCE(session_version, 0) FROM users WHERE username = $1", username).
 		Scan(&u.ID, &u.PasswordHash, &u.Role, &totp, &webauthn, &quota, &theme, &accent, &language, &recoveryCodeHash, &embedConfig, &lastStep, &sessionVer)
 	if err != nil {
 		return nil, err
@@ -253,7 +253,7 @@ func GetUserByID(ctx context.Context, db *sql.DB, id int) (*User, error) {
 	u := &User{ID: id, EmbedConfig: DefaultEmbedConfig()}
 	var totp, webauthn, theme, accent, recoveryCodeHash, embedConfig sql.NullString
 	var quota, sessionVer sql.NullInt64
-	err := db.QueryRowContext(ctx, "SELECT username, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, recovery_code_hash, embed_config, COALESCE(session_version, 0) FROM users WHERE id = $1", id).
+	err := queryRowCached(ctx, db, "SELECT username, password_hash, role, totp_secret, webauthn_data, storage_quota_mb, theme, accent, recovery_code_hash, embed_config, COALESCE(session_version, 0) FROM users WHERE id = $1", id).
 		Scan(&u.Username, &u.PasswordHash, &u.Role, &totp, &webauthn, &quota, &theme, &accent, &recoveryCodeHash, &embedConfig, &sessionVer)
 	if err != nil {
 		return nil, err
@@ -292,7 +292,7 @@ func GetUserByID(ctx context.Context, db *sql.DB, id int) (*User, error) {
 
 // GetAllUsers retrieves all users without sensitive password hashes.
 func GetAllUsers(ctx context.Context, database *sql.DB) ([]*User, error) {
-	rows, err := database.QueryContext(ctx, "SELECT id, username, role, storage_quota_mb FROM users ORDER BY id ASC")
+	rows, err := queryCached(ctx, database, "SELECT id, username, role, storage_quota_mb FROM users ORDER BY id ASC")
 	if err != nil {
 		return nil, err
 	}

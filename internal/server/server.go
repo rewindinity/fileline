@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -42,6 +43,7 @@ type Server struct {
 	setupToken    string
 	tmpls         map[string]*template.Template
 	staticCache   map[string]*cachedStaticAsset
+	guestPages    guestPageCache
 	webAuthn      *webauthn.WebAuthn
 	cop           *http.CrossOriginProtection
 	// Temporary session stores (bounded with TTL and oldest-first eviction)
@@ -167,6 +169,11 @@ func New(cfg *config.Config, database *sql.DB) *Server {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
+		// The default 1 MiB windows cap a single HTTP/2 upload at ~10 MB/s on a 100 ms link.
+		HTTP2: &http.HTTP2Config{
+			MaxReceiveBufferPerStream:     4 << 20,
+			MaxReceiveBufferPerConnection: 8 << 20,
+		},
 	}
 	return s
 }
@@ -176,7 +183,17 @@ const (
 	minTransferDeadline             = 60 * time.Second
 	maxTransferDeadline             = 6 * time.Hour
 	transferProgressBatchBytes      = 4 << 20 // extend deadline every 4 MiB transferred
+	transferBufferBytes             = 128 << 10
+	minSendfileBytes                = 64 << 10 // below this one buffered write beats the extra syscalls
 )
+
+// transferBufPool holds copy buffers for downloads that cannot use sendfile.
+var transferBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, transferBufferBytes)
+		return &b
+	},
+}
 
 // transferBudget returns a bounded transfer duration for a payload of sizeBytes
 // assuming at least transferMinBandwidthBytesPerSec throughput, clamped between
@@ -205,25 +222,68 @@ type deadlineExtendingResponseWriter struct {
 	rc          *http.ResponseController
 	stepTimeout time.Duration
 	sinceExtend int64
+	plainHTTP1  bool
 }
 
-func newDeadlineExtendingResponseWriter(w http.ResponseWriter, initialBudget time.Duration) *deadlineExtendingResponseWriter {
+func newDeadlineExtendingResponseWriter(w http.ResponseWriter, r *http.Request, initialBudget time.Duration) *deadlineExtendingResponseWriter {
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Now().Add(initialBudget))
 	return &deadlineExtendingResponseWriter{
 		ResponseWriter: w,
 		rc:             rc,
 		stepTimeout:    minTransferDeadline,
+		plainHTTP1:     r != nil && r.TLS == nil && r.ProtoMajor == 1,
 	}
 }
 
-func (dw *deadlineExtendingResponseWriter) Write(p []byte) (int, error) {
-	n, err := dw.ResponseWriter.Write(p)
-	dw.sinceExtend += int64(n)
+func (dw *deadlineExtendingResponseWriter) progress(n int64) {
+	dw.sinceExtend += n
 	if dw.sinceExtend >= transferProgressBatchBytes {
 		dw.sinceExtend = 0
 		_ = dw.rc.SetWriteDeadline(time.Now().Add(dw.stepTimeout))
 	}
+}
+
+// ReadFrom keeps sendfile(2) reachable for http.ServeContent: a plain wrapper would hide the
+// connection's io.ReaderFrom and force every byte through user space. Files are handed to the kernel
+// in transferProgressBatchBytes steps so the write deadline still follows forward progress. Everything
+// else (TLS, HTTP/2, S3 bodies, small files) is copied through a pooled buffer.
+func (dw *deadlineExtendingResponseWriter) ReadFrom(src io.Reader) (int64, error) {
+	lr, limited := src.(*io.LimitedReader)
+	rf, canReadFrom := dw.ResponseWriter.(io.ReaderFrom)
+	if !limited || !canReadFrom || !dw.plainHTTP1 || lr.N < minSendfileBytes {
+		return dw.copyBuffered(src)
+	}
+	if _, isFile := lr.R.(*os.File); !isFile {
+		return dw.copyBuffered(src)
+	}
+
+	var total int64
+	for lr.N > 0 {
+		// net.sendFile unwraps exactly one LimitedReader, so build a fresh one around the file.
+		step := &io.LimitedReader{R: lr.R, N: min(lr.N, transferProgressBatchBytes)}
+		want := step.N
+		n, err := rf.ReadFrom(step)
+		total += n
+		lr.N -= n
+		dw.progress(n)
+		if err != nil || n < want {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func (dw *deadlineExtendingResponseWriter) copyBuffered(src io.Reader) (int64, error) {
+	buf := transferBufPool.Get().(*[]byte)
+	defer transferBufPool.Put(buf)
+	// Hide ReadFrom/WriteTo so io.CopyBuffer really uses buf instead of recursing.
+	return io.CopyBuffer(struct{ io.Writer }{dw}, struct{ io.Reader }{src}, *buf)
+}
+
+func (dw *deadlineExtendingResponseWriter) Write(p []byte) (int, error) {
+	n, err := dw.ResponseWriter.Write(p)
+	dw.progress(int64(n))
 	return n, err
 }
 
@@ -493,8 +553,10 @@ func (s *Server) FlushReads(ctx context.Context) {
 
 func (s *Server) runReadBatchWriter() {
 	defer s.readsWg.Done()
-	ticker := time.NewTicker(readBatchFlushWindow)
-	defer ticker.Stop()
+	// Armed when a batch gets its first event, so an idle server does not wake up at all.
+	timer := time.NewTimer(readBatchFlushWindow)
+	timer.Stop()
+	defer timer.Stop()
 
 	batch := make([]db.ReadEvent, 0, readBatchMaxEvents)
 	flush := func() {
@@ -542,10 +604,14 @@ func (s *Server) runReadBatchWriter() {
 			}
 		case ev := <-s.reads:
 			batch = append(batch, ev)
+			if len(batch) == 1 {
+				timer.Reset(readBatchFlushWindow)
+			}
 			if len(batch) >= readBatchMaxEvents {
 				flush()
+				timer.Stop()
 			}
-		case <-ticker.C:
+		case <-timer.C:
 			flush()
 		case done := <-s.readsFlushCh:
 			drainChannel()
@@ -766,6 +832,16 @@ func (rw *responseWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// ReadFrom delegates to the wrapped writer so sendfile(2) keeps working when requests are logged.
+func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error) {
+	if !rw.wroteHeader {
+		rw.WriteHeader(http.StatusOK)
+	}
+	n, err := io.Copy(rw.ResponseWriter, src)
+	rw.bytesWritten += n
+	return n, err
+}
+
 func (rw *responseWriter) Flush() {
 	if f, ok := rw.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
@@ -876,6 +952,11 @@ func (s *Server) clientIP(r *http.Request) string {
 
 func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// HTTP requests are only logged in debug mode; skip all bookkeeping otherwise.
+		if !logger.IsDebug() {
+			next.ServeHTTP(w, r)
+			return
+		}
 		start := time.Now()
 		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 		holder := &requestAuthHolder{}

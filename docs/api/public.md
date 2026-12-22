@@ -33,5 +33,5 @@ presigned URL. A read is counted when the file has statistics enabled.
 | Endpoint | Returns |
 |---|---|
 | `GET /robots.txt` | Disallow everything when `block_indexing` is on |
-| `GET /logo`, `GET /favicon.ico` | The custom logo, or the default one |
+| `GET /logo`, `GET /favicon.ico` | The custom logo, or the default one (revalidated on every use, `304` on `If-None-Match`) |
 | `GET /static/{file}` | Embedded CSS, fonts, icons and scripts (cached, `304` on `If-None-Match`) |
