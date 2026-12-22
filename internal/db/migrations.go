@@ -38,7 +38,18 @@ func Migrate(ctx context.Context, db *sql.DB, dbType string) error {
 			read_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_file_reads_file_at_device ON file_reads(file_id, read_at, device_type);
-		CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at);`
+		CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at);
+		CREATE TABLE IF NOT EXISTS api_tokens (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL,
+			name TEXT NOT NULL,
+			token_hash TEXT UNIQUE NOT NULL,
+			scopes TEXT NOT NULL,
+			created_at BIGINT NOT NULL,
+			expires_at BIGINT NOT NULL DEFAULT 0,
+			last_used_at BIGINT NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);`
 	case "postgres":
 		query = `
 		CREATE TABLE IF NOT EXISTS users (
@@ -67,7 +78,18 @@ func Migrate(ctx context.Context, db *sql.DB, dbType string) error {
 			read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_file_reads_file_at_device ON file_reads(file_id, read_at, device_type);
-		CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at);`
+		CREATE INDEX IF NOT EXISTS idx_file_reads_read_at ON file_reads(read_at);
+		CREATE TABLE IF NOT EXISTS api_tokens (
+			id SERIAL PRIMARY KEY,
+			user_id INTEGER NOT NULL,
+			name VARCHAR(255) NOT NULL,
+			token_hash VARCHAR(255) UNIQUE NOT NULL,
+			scopes VARCHAR(255) NOT NULL,
+			created_at BIGINT NOT NULL,
+			expires_at BIGINT NOT NULL DEFAULT 0,
+			last_used_at BIGINT NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);`
 	default:
 		return fmt.Errorf("unsupported db type for migrations: %s", dbType)
 	}

@@ -63,6 +63,29 @@ func runHealthCheck(cfg *config.Config) int {
 	return 0
 }
 
+// finishDataKeyChange encrypts everything that still uses an old data key with the current one.
+func finishDataKeyChange(ctx context.Context, cfg *config.Config, database *sql.DB, configPath string) {
+	res, err := db.RewrapSecrets(ctx, database)
+	if err != nil {
+		logger.Error("Changing the data key failed, keep the old key and restart to try again: %v", err)
+		return
+	}
+	logger.Info("Data key change finished: %d 2FA secrets and %d file keys now use the new key", res.TOTPSecrets, res.FileKeys)
+	if res.Unreadable > 0 {
+		logger.Error("%d secrets can be read with neither the new nor the old data key. Check both keys before you remove the old one.", res.Unreadable)
+		return
+	}
+	if cfg.DataKeyOld != "" {
+		cfg.DataKeyOld = ""
+		if err := cfg.Save(configPath); err != nil {
+			logger.Error("Failed to remove data_key_old from the configuration file: %v", err)
+		}
+	}
+	if os.Getenv("FL_DATA_KEY_OLD") != "" {
+		logger.Info("FL_DATA_KEY_OLD is no longer needed and can be removed")
+	}
+}
+
 func main() {
 	var showVersion bool
 	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
@@ -112,7 +135,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	db.SetDataKey(cfg.DataKey)
+	oldDataKeys := cfg.OldDataKeys()
+	db.SetDataKey(cfg.DataKey, oldDataKeys...)
 	if cfg.EncryptFiles && !db.HasStrongDataKey() {
 		logger.Error("encrypt_files is on, but data_key (FL_DATA_KEY) is missing or shorter than 32 characters")
 		os.Exit(1)
@@ -162,6 +186,9 @@ func main() {
 			os.Exit(1)
 		}
 		logger.Debug("Successfully connected to %s database and migrated", cfg.DBType)
+		if len(oldDataKeys) > 0 {
+			finishDataKeyChange(ctx, cfg, database, configPath)
+		}
 		if err := db.CheckFileKeys(ctx, database); err != nil {
 			logger.Error("ENCRYPTED FILES CANNOT BE READ: %v. Restore the original data_key (FL_DATA_KEY).", err)
 		}

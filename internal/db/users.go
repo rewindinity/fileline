@@ -170,6 +170,8 @@ func GetUserByUsername(ctx context.Context, db *sql.DB, username string) (*User,
 // UpdateUserAuthData updates a user's TOTP (encrypted at rest with AES-256-GCM) and WebAuthn data,
 // and resets last_totp_step and increments session_version when the TOTP secret changes.
 func UpdateUserAuthData(ctx context.Context, db *sql.DB, username, totpSecret, webAuthnData string) error {
+	secretWrites.RLock()
+	defer secretWrites.RUnlock()
 	var currentStored sql.NullString
 	var currentPlain string
 	if err := db.QueryRowContext(ctx, "SELECT totp_secret FROM users WHERE username = $1", username).Scan(&currentStored); err == nil && currentStored.Valid && currentStored.String != "" {
@@ -354,6 +356,9 @@ func DeleteUser(ctx context.Context, database *sql.DB, username string) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM files WHERE user_id = $1", u.ID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM api_tokens WHERE user_id = $1", u.ID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM users WHERE id = $1 AND role != 'admin'", u.ID); err != nil {

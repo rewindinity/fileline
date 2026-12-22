@@ -151,6 +151,7 @@ All settings can be overridden via environment variables (or configured purely w
 | `FL_SSL_KEY_PATH`       | `ssl_key_path`       | TLS private key path                                                       |
 | `FL_JWT_KEY`            | `jwt_key`            | 256-bit secret for signing session JWT tokens                              |
 | `FL_DATA_KEY`           | `data_key`           | Secret that encrypts 2FA secrets and file keys. Back it up                 |
+| `FL_DATA_KEY_OLD`       | `data_key_old`       | Previous data key, only while [changing it](security.md#changing-the-data-key) |
 | `FL_BLOCK_INDEXING`     | `block_indexing`     | Block search engine indexing (`true`/`false`)                              |
 | `FL_DEBUG`              | `debug`              | Verbose debug logging (`true`/`false`)                                     |
 

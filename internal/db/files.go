@@ -108,6 +108,16 @@ type FileStats struct {
 
 // InsertFile inserts a new file record into the database
 func InsertFile(ctx context.Context, db *sql.DB, f *File) error {
+	if f.EncKey != "" {
+		secretWrites.RLock()
+		defer secretWrites.RUnlock()
+		// The data key may have been changed during the upload.
+		encKey, err := rewrapFileKey(f.EncKey, f.StoragePath)
+		if err != nil {
+			return err
+		}
+		f.EncKey = encKey
+	}
 	query := `INSERT INTO files (original_name, custom_name, url_path, size, is_private, storage_type, storage_path, user_id, stats_enabled, enc_key,
 		expires_at, max_downloads, delete_on_expiry, link_password_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`
 	_, err := db.ExecContext(ctx, query, f.OriginalName, f.CustomName, f.URLPath, f.Size, f.IsPrivate, f.StorageType, f.StoragePath, f.UserID, f.StatsEnabled, f.EncKey,

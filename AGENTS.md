@@ -51,6 +51,9 @@ silently.
 | Uploads (single and chunked), janitor | `internal/server/upload.go` |
 | File pages, downloads, oEmbed, list, edit, delete, stats | `internal/server/files.go` |
 | Settings, users, quotas, S3 test | `internal/server/settings.go`, `network_settings.go` |
+| API tokens, JSON file API | `internal/server/tokens.go`, `api_files.go` |
+| Link passwords, limits, expiry | `internal/server/links.go` |
+| Changing `data_key` | `internal/server/datakey.go`, `internal/db/rekey.go` |
 | Storage scan/import | `internal/server/import.go` |
 | Input validation, file names, rate limiting | `internal/server/validation.go`, `filenames.go`, `ratelimit.go` |
 | Database: schema, migrations, queries, TOTP encryption | `internal/db/` |

@@ -23,7 +23,8 @@ you can add users with their own storage quotas.
 - **⚡ 3-Minute Web Setup Wizard**: No manual configuration files required on first boot. Configure everything right from your browser.
 - **🔒 Secure Authentication**: Hardware Passkeys (**WebAuthn / FIDO2**), **TOTP 2FA** (Google Authenticator, Bitwarden), and emergency recovery codes.
 - **⏳ Protected Links**: Give a link a password, an expiry date or a download limit, delete the file when it ends, and use random addresses that cannot be guessed.
-- **🛡️ Optional Encryption at Rest**: AES-256-GCM encryption of uploaded files on local and S3 drives, off by default ([docs/security.md](docs/security.md)).
+- **🤖 API Tokens**: Upload, list, edit and delete files from scripts with tokens limited to what they need ([docs/api](docs/api/README.md#api-tokens)).
+- **🛡️ Optional Encryption at Rest**: AES-256-GCM encryption of uploaded files on local and S3 drives with a data key you can change, off by default ([docs/security.md](docs/security.md)).
 - **⚛️ Post-Quantum TLS**: the built-in HTTPS listener negotiates hybrid ML-KEM key exchange with browsers that support it.
 - **📦 Dual Database Support**: Embedded **SQLite** with Write-Ahead Logging (zero setup) or production **PostgreSQL**.
 - **📁 Flexible Storage**: Store files locally or connect to S3-compatible cloud storage (**Cloudflare R2**, **MinIO**, **AWS S3**, **Wasabi**, **Backblaze B2**).

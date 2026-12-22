@@ -1,6 +1,7 @@
 # Uploads
 
-Session required. Quotas (per user) and `max_upload_size_mb` apply to both methods.
+Session or an [API token](README.md#api-tokens) with `upload` required (`POST /upload` is for the
+browser; scripts use [`POST /api/files`](files.md#apifiles-json-api)). Quotas (per user) and `max_upload_size_mb` apply to both methods.
 
 ## `POST /upload`: single request
 
@@ -64,4 +65,5 @@ sends up to three at a time on fast connections.
 ### `POST /api/upload/complete`
 
 `{"upload_id": "..."}`. Checks that every chunk arrived and the size matches, then stores the
-file. Answer: `{"success": true}`. `409` if the requested `url_path` was taken meanwhile.
+file. Answer: `{"success": true, "file": {...}}` with the file as in
+[`/api/files`](files.md#apifiles-json-api). `409` if the requested `url_path` was taken meanwhile.

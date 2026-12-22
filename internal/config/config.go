@@ -70,6 +70,8 @@ type Config struct {
 	TrustedProxies    []string `json:"trusted_proxies,omitempty"`
 	JWTKey            string   `json:"jwt_key"`
 	DataKey           string   `json:"data_key,omitempty"`
+	// DataKeyOld is only set while the data key is being changed: it can still decrypt.
+	DataKeyOld string `json:"data_key_old,omitempty"`
 	// A key from FL_DATA_KEY is never written to the file: it is kept elsewhere so that it does not lie
 	// next to the data it protects. A key that is already in the file stays there.
 	envDataKey  string
@@ -426,6 +428,23 @@ func GenerateDataKey() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// DataKeyFromEnv reports whether the data key comes from the environment, where FileLine cannot change it.
+func (c *Config) DataKeyFromEnv() bool {
+	return c.EnvOnly || c.envDataKey != ""
+}
+
+// OldDataKeys returns the previous data keys (data_key_old, FL_DATA_KEY_OLD) that are still needed to
+// decrypt what the current key has not replaced yet.
+func (c *Config) OldDataKeys() []string {
+	var keys []string
+	for _, k := range []string{os.Getenv("FL_DATA_KEY_OLD"), c.DataKeyOld} {
+		if k = strings.TrimSpace(k); k != "" && k != strings.TrimSpace(c.DataKey) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
 // EnsureDataKey verifies that DataKey is present. If not configured and not in EnvOnly mode, a random 256-bit key is generated and persisted to configPath.
 func (c *Config) EnsureDataKey(configPath string) error {
 	if strings.TrimSpace(c.DataKey) != "" {
@@ -492,6 +511,12 @@ func (c *Config) Save(configPath string) error {
 	if err := os.Rename(tmpName, configPath); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("failed to replace config file: %w", err)
+	}
+	// Make the rename itself survive a power failure: a lost data key would lose encrypted files. Not
+	// every system can sync directories, so this is best effort.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }

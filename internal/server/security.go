@@ -59,6 +59,7 @@ func (s *Server) settingsAccountHandler(w http.ResponseWriter, r *http.Request) 
 		"User":           user,
 		"Config":         cfg.SanitizedView(),
 		"Passkeys":       passkeysDisplay,
+		"APITokens":      s.apiTokensFor(r, user),
 		"PasskeyStatus":  s.passkeyStatusFor(r),
 		"NetworkEnvLock": networkEnvLocked(),
 		"SuccessMessage": successMsg,

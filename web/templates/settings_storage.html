@@ -101,6 +101,24 @@
       <!-- Form Submit Action -->
       <button type="submit" class="btn btn-primary" onclick="prepareDrivesJson()">{{ T .Language "Save Storage Config" }}</button>
     </form>
+
+    <hr style="border-color: var(--border-color); margin: 2rem 0" />
+
+    <!-- Data key -->
+    <h3 class="text-muted" style="font-size: 1rem; margin-bottom: 0.5rem">{{ T .Language "Change Data Key" }}</h3>
+    <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 1rem">{{ T .Language "The data key protects 2FA secrets and the keys of encrypted files. After a change everything stays readable." }}</p>
+    {{if .DataKeyFromEnv}}
+    <p class="text-muted" style="font-size: 0.9rem">{{ T .Language "Your data key comes from the environment. To change it, set the new key as FL_DATA_KEY and the old one as FL_DATA_KEY_OLD, then restart." }}</p>
+    {{else}}
+    <p class="text-muted" style="font-size: 0.9rem; margin-bottom: 1rem">{{ T .Language "Back up config.json before and after the change: older database backups still need the old key." }}</p>
+    <form method="POST" action="/settings/data_key" onsubmit="return confirm('{{ T .Language "Change the data key now?" }}')">
+      <div class="form-group" style="max-width: 360px">
+        <label for="data_key_password">{{ T .Language "Current Password" }}</label>
+        <input type="password" id="data_key_password" name="current_password" autocomplete="current-password" required />
+      </div>
+      <button type="submit" class="btn btn-danger">{{ T .Language "Change Data Key" }}</button>
+    </form>
+    {{end}}
   </div>
 
   <script>

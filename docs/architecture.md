@@ -33,6 +33,9 @@ client ─▶ recovery ─▶ logging ─▶ security headers ─▶ indexing pr
 - **Sessions** are HS256 JWTs in the `session` cookie (HttpOnly, SameSite=Lax, Secure behind
   HTTPS, 24 h). Each user has a session version; changing the password or the 2FA setup bumps
   it and invalidates every older cookie.
+- **API tokens** (`tokens.go`): `Authorization: Bearer flt_...`, stored as SHA-256 hashes with scopes.
+  Only routes wrapped in `allowToken` or `apiAuth` accept them. The request then runs as the owner with
+  the role `user`, so a token never has admin rights.
 - **Headers**: a strict Content-Security-Policy, `X-Frame-Options`, `nosniff`, HSTS (with HTTPS),
   `Referrer-Policy`, `Permissions-Policy`, and `X-Robots-Tag` when `block_indexing` is on.
 - **CSRF**: state-changing requests are checked by Go's `http.CrossOriginProtection`
@@ -91,7 +94,7 @@ import them.
 ## Database
 
 Tables: `users` (role `admin` or subuser, quota, 2FA and passkey data, session version), `files`
-(owner, drive, storage key, `url_path`, privacy, stats flag), `file_reads`. Migrations in
+(owner, drive, storage key, `url_path`, privacy, stats flag), `file_reads`, `api_tokens`. Migrations in
 `internal/db/migrations.go` run at start-up for both SQLite (WAL mode) and PostgreSQL.
 
 ## Secrets in `config.json`
@@ -100,3 +103,8 @@ Tables: `users` (role `admin` or subuser, quota, 2FA and passkey data, session v
 missing (or come from `FL_JWT_KEY` / `FL_DATA_KEY`). Losing `data_key` disables everyone's TOTP
 and makes encrypted files unreadable;
 changing `jwt_key` logs everyone out.
+
+`data_key` is changed with two keys at once (`internal/db/rekey.go`, `internal/server/datakey.go`):
+`config.json` gets the new key and keeps the old one as `data_key_old`, everything is encrypted with the
+new key, then the old one is removed. Code that stores something encrypted with the data key must hold
+`secretWrites` from encrypting to writing the row, and must be added to `RewrapSecrets`.

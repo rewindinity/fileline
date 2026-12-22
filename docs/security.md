@@ -26,7 +26,28 @@ derived from `data_key`.
   of the upload directory. It does **not** help against somebody who gets the whole machine or `data/`
   as well. For that, pass the same key as
   `FL_DATA_KEY` from a secret store and remove `data_key` from the file. FileLine does not write it back.
-- There is no key rotation yet: never change `data_key` while encrypted files or 2FA secrets exist.
+- Never just replace `data_key`: change it as described next.
+
+### Changing the data key
+
+Do this when the key may have leaked, or to move it to another place. Files stay readable, uploads and
+downloads continue. Only the small keys in the database are encrypted again, not the files.
+
+- **Key in `config.json`:** back up `config.json`, then use **Settings > Storage > Change Data Key**.
+  Back it up again afterwards.
+- **Key in the environment:** stop FileLine, set the new key as `FL_DATA_KEY` and the old one as
+  `FL_DATA_KEY_OLD`, and start it. Remove `FL_DATA_KEY_OLD` when the log says that it is no longer
+  needed. The same way moves the key from `config.json` to the environment; remove
+  `data_key` from the file afterwards. An installation with
+  `-envonly` that never had a key uses `data/data.key`; its old key is the output of
+  `base64 < data/data.key`.
+
+During the change both keys are configured. If it is interrupted, the next start finishes it. Several
+FileLine processes on one database must all be stopped first.
+
+- **Database backups** from before the change need the old key. Keep it as long as you keep them.
+- The change protects against somebody who has the old key and gets the database **later**. Whoever
+  already had both could read the files' own keys, which stay the same: upload such files again.
 
 ### What it does not cover
 
@@ -50,6 +71,16 @@ Files can have a link password, an expiry date and a download limit, set when up
 - Links made from file names can be guessed. Turn on `random_links` (Settings > Storage) to give new
   files random ones, or choose it for a single upload.
 - Copies already in a browser or CDN cache from before a password was set can live for up to an hour.
+
+## API tokens
+
+Tokens let scripts upload and manage files without a password ([docs/api](api/README.md#api-tokens)).
+
+- Give each script its own token with only the permissions it needs, and an expiry date.
+- Tokens never reach settings, and only their owner's files, also for admins. Creating one needs the
+  password or a 2FA code, so a stolen session is not enough.
+- Only SHA-256 hashes are stored. Tokens stay valid when the password changes: after a break-in, revoke
+  the tokens and passkeys you do not know as well.
 
 ## Post-quantum TLS
 

@@ -12,7 +12,8 @@ No session needed.
 
 Also `HEAD`, and `OPTIONS` for CORS preflight (`Access-Control-Allow-Origin: *`, so players and
 embeds on other sites can stream public files). Private files answer `404` unless the request
-carries the owner's or an admin's session. S3 drives may redirect (`302`) to a short-lived
+carries the owner's or an admin's session, or the owner's [API token](README.md#api-tokens) with
+`read`. S3 drives may redirect (`302`) to a short-lived
 presigned URL. A read is counted when the file has statistics enabled.
 
 ### Links with a password, a download limit or an expiry date

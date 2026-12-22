@@ -125,6 +125,7 @@ func (s *Server) settingsStorageHandler(w http.ResponseWriter, r *http.Request) 
 		"Config":         cfg.SanitizedView(),
 		"DrivesJSON":     string(drivesJSONBytes),
 		"HasDataKey":     db.HasStrongDataKey(),
+		"DataKeyFromEnv": cfg.DataKeyFromEnv(),
 		"DefaultDriveID": cfg.DefaultDriveID,
 		"EnvOnly":        cfg.EnvOnly,
 		"SuccessMessage": successMsg,

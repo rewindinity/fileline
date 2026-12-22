@@ -60,6 +60,7 @@ type Server struct {
 	readsFlushCh      chan chan struct{}
 	droppedReads      atomic.Int64
 	readsWg           sync.WaitGroup
+	dataKeyMu         sync.Mutex // held while the data key is being changed
 	stopOnce          sync.Once
 	stopCh            chan struct{}
 }
@@ -322,15 +323,18 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/files", s.requireAuth(s.filesHandler))
 	mux.HandleFunc("/edit", s.requireAuth(s.editFileHandler))
 	mux.HandleFunc("/delete", s.requireAuth(s.deleteHandler))
-	mux.HandleFunc("/api/files/stats", s.requireAuth(s.fileStatsAPIHandler))
+	mux.HandleFunc("/api/files/stats", s.allowToken(scopeRead, s.requireAuth(s.fileStatsAPIHandler)))
+	// JSON file API for scripts, with API tokens (api_files.go, tokens.go)
+	mux.HandleFunc("/api/files", s.apiFilesHandler)
+	mux.HandleFunc("/api/files/{id}", s.apiFileHandler)
 	mux.HandleFunc("/api/admin/storage/scan", s.requireAuth(s.adminScanStorageHandler))
 	mux.HandleFunc("/api/admin/storage/import", s.requireAuth(s.adminImportStorageHandler))
 	mux.HandleFunc("/api/admin/storage/test_s3", s.requireAuth(s.adminTestS3Handler))
 	// File Upload routes (upload.go)
 	mux.HandleFunc("/upload", s.requireAuth(s.uploadHandler))
-	mux.HandleFunc("/api/upload/init", s.requireAuth(s.chunkUploadInitHandler))
-	mux.HandleFunc("/api/upload/chunk", s.requireAuth(s.chunkUploadHandler))
-	mux.HandleFunc("/api/upload/complete", s.requireAuth(s.chunkUploadCompleteHandler))
+	mux.HandleFunc("/api/upload/init", s.allowToken(scopeUpload, s.requireAuth(s.chunkUploadInitHandler)))
+	mux.HandleFunc("/api/upload/chunk", s.allowToken(scopeUpload, s.requireAuth(s.chunkUploadHandler)))
+	mux.HandleFunc("/api/upload/complete", s.allowToken(scopeUpload, s.requireAuth(s.chunkUploadCompleteHandler)))
 	// Settings & User Administration routes (settings.go)
 	mux.HandleFunc("/settings", s.requireAuth(s.settingsHandler))
 	mux.HandleFunc("/settings/action/", s.requireAuth(s.settingsActionHandler))
@@ -348,6 +352,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/settings/2fa/generate", s.requireAuth(s.totpGenerateHandler))
 	mux.HandleFunc("/settings/2fa/verify", s.requireAuth(s.totpVerifyHandler))
 	mux.HandleFunc("/settings/2fa/disable", s.requireAuth(s.totpDisableHandler))
+	mux.HandleFunc("/settings/tokens/create", s.requireAuth(s.createTokenHandler))
+	mux.HandleFunc("/settings/tokens/delete", s.requireAuth(s.deleteTokenHandler))
+	mux.HandleFunc("/settings/data_key", s.requireAuth(s.changeDataKeyHandler))
 	mux.HandleFunc("/settings/recovery/generate", s.requireAuth(s.recoveryGenerateHandler))
 	mux.HandleFunc("/settings/recovery/ack", s.requireAuth(s.recoveryAckHandler))
 	mux.HandleFunc("/webauthn/register/begin", s.requireAuth(s.webAuthnRegisterBegin))
@@ -399,7 +406,7 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 // requestBodyLimitMiddleware applies a 1 MB default request body limit to all routes that are not file/chunk upload routes
 func (s *Server) requestBodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil && r.URL.Path != "/upload" && r.URL.Path != "/api/upload/chunk" && r.URL.Path != "/settings/action/appearance" {
+		if r.Body != nil && r.URL.Path != "/upload" && r.URL.Path != "/api/upload/chunk" && (r.URL.Path != "/api/files" || r.Method != http.MethodPost) && r.URL.Path != "/settings/action/appearance" {
 			r.Body = http.MaxBytesReader(w, r.Body, defaultMaxBodyBytes)
 		}
 		next.ServeHTTP(w, r)

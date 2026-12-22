@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -389,6 +390,10 @@ func (s *Server) serveFileHandler(w http.ResponseWriter, r *http.Request) {
 	loadSession := func() {
 		if user, ok := s.parseSession(r); ok && user != nil {
 			r = r.WithContext(withUser(r.Context(), user))
+		} else if bearerToken(r) != "" {
+			if user, err := s.tokenUser(r, scopeRead); err == nil {
+				r = r.WithContext(withUser(r.Context(), user))
+			}
 		}
 	}
 	notFound := func() {
@@ -889,10 +894,6 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		updated := *f
 		updated.CustomName = cleanDisplayText(r.FormValue("custom_name"))
-		if len(updated.CustomName) > maxCustomNameLen {
-			formError("Custom name too long", http.StatusBadRequest)
-			return
-		}
 		link, err := linkOptionsFromForm(r)
 		if err == nil {
 			err = link.apply(r.Context(), &updated, time.Now())
@@ -909,7 +910,7 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		if !explicitURLPath {
 			updated.URLPath = s.defaultURLPath(f.OriginalName, link.RandomURL)
 		}
-		if err := validateURLPath(updated.URLPath); err != nil {
+		if err := validateFileNames(f, &updated); err != nil {
 			formError(err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -918,25 +919,10 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		resetStats := r.FormValue("reset_stats") == "1" || r.FormValue("action") == "reset_stats"
 		resetDownloads := r.FormValue("reset_downloads") == "on"
 
-		// Reset stats if stats setting changed (activated or deactivated) or manual reset requested
-		if updated.StatsEnabled != f.StatsEnabled || resetStats {
-			if err := db.ResetFileStats(r.Context(), database, id); err != nil {
-				logger.Error("Failed to reset stats for file id=%d: %v", id, err)
-			} else {
-				logger.Action("User '%s' reset statistics for file id=%d (stats_enabled: %t -> %t)", username, id, f.StatsEnabled, updated.StatsEnabled)
-			}
-		}
-
-		unlock := s.userLock(f.UserID)
-		err = db.UpdateFile(r.Context(), database, &updated, resetDownloads)
-		if isUniqueConstraintError(err) && !explicitURLPath {
-			updated.URLPath = appendRandomURLPathSuffix(updated.URLPath)
-			err = db.UpdateFile(r.Context(), database, &updated, resetDownloads)
-		}
-		unlock()
+		err = s.saveFile(r.Context(), database, username, f, &updated, fileChange{resetStats, resetDownloads, explicitURLPath})
 		switch {
-		case isUniqueConstraintError(err):
-			formError("URL path already in use", http.StatusConflict)
+		case errors.Is(err, errURLPathTaken):
+			formError(err.Error(), http.StatusConflict)
 			return
 		case errors.Is(err, sql.ErrNoRows):
 			http.Error(w, "File not found", http.StatusNotFound)
@@ -945,8 +931,6 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, "Failed to update file in database", err)
 			return
 		}
-		logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t, password=%t, max_downloads=%d, expires_at=%d)",
-			username, id, updated.CustomName, updated.URLPath, updated.IsPrivate, updated.StatsEnabled, updated.HasLinkPassword(), updated.MaxDownloads, updated.ExpiresAt)
 
 		if resetStats {
 			http.Redirect(w, r, fmt.Sprintf("/edit?id=%d", id), http.StatusFound)
@@ -954,6 +938,70 @@ func (s *Server) editFileHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, "/files", http.StatusFound)
 	}
+}
+
+var errURLPathTaken = errors.New("URL path already in use")
+
+// fileChange says what else happens when a file's settings are saved.
+type fileChange struct {
+	resetStats, resetDownloads bool
+	explicitURLPath            bool // chosen by the user, so a conflict is an error
+}
+
+// validateFileNames checks the names in updated. A link that stays the same is not checked: it may be
+// older than today's rules.
+func validateFileNames(f, updated *db.File) error {
+	if len(updated.CustomName) > maxCustomNameLen {
+		return errors.New("Custom name too long")
+	}
+	if updated.URLPath == f.URLPath {
+		return nil
+	}
+	return validateURLPath(updated.URLPath)
+}
+
+// saveFile stores the changed settings of f.
+func (s *Server) saveFile(ctx context.Context, database *sql.DB, username string, f, updated *db.File, c fileChange) error {
+	unlock := s.userLock(f.UserID)
+	err := db.UpdateFile(ctx, database, updated, c.resetDownloads)
+	if isUniqueConstraintError(err) && !c.explicitURLPath {
+		updated.URLPath = appendRandomURLPathSuffix(updated.URLPath)
+		err = db.UpdateFile(ctx, database, updated, c.resetDownloads)
+	}
+	unlock()
+	if isUniqueConstraintError(err) {
+		return errURLPathTaken
+	}
+	if err != nil {
+		return err
+	}
+	logger.Action("User '%s' updated file id=%d (custom_name='%s', url_path='%s', private=%t, stats=%t, password=%t, max_downloads=%d, expires_at=%d)",
+		username, f.ID, updated.CustomName, updated.URLPath, updated.IsPrivate, updated.StatsEnabled, updated.HasLinkPassword(), updated.MaxDownloads, updated.ExpiresAt)
+
+	// Turning statistics on or off starts them from zero.
+	if updated.StatsEnabled != f.StatsEnabled || c.resetStats {
+		if err := db.ResetFileStats(ctx, database, f.ID); err != nil {
+			logger.Error("Failed to reset stats for file id=%d: %v", f.ID, err)
+		} else {
+			logger.Action("User '%s' reset statistics for file id=%d (stats_enabled: %t -> %t)", username, f.ID, f.StatsEnabled, updated.StatsEnabled)
+		}
+	}
+	return nil
+}
+
+// removeFile deletes the stored object of f and then its record. If the object cannot be deleted the
+// record stays: dropping it would tell the owner the data is gone while it still exists.
+func (s *Server) removeFile(ctx context.Context, database *sql.DB, f *db.File, username string) error {
+	if st := s.getProvider(f.StorageType); st == nil {
+		logger.Warn("Drive '%s' of deleted file id=%d no longer exists; object %s was left there", f.StorageType, f.ID, f.StoragePath)
+	} else if err := st.Delete(ctx, f.StoragePath); err != nil {
+		return fmt.Errorf("storage: %w", err)
+	}
+	if err := db.DeleteFile(ctx, database, f.ID); err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	logger.Action("User '%s' deleted file id=%d ('%s')", username, f.ID, f.OriginalName)
+	return nil
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
@@ -987,24 +1035,14 @@ func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
-	username := user.Username
 	if user.Role != "admin" && f.UserID != user.ID {
 		s.renderTemplate(w, r, "404.html", map[string]interface{}{"Title": "Not Found", "Config": s.cfg})
 		return
 	}
-	st := s.getProvider(f.StorageType)
-	if st == nil {
-		logger.Warn("Drive '%s' of deleted file id=%d no longer exists; object %s was left there", f.StorageType, id, f.StoragePath)
-	} else if err := st.Delete(r.Context(), f.StoragePath); err != nil {
-		// Keep the record: dropping it would tell the owner the data is gone while it still exists.
-		s.internalError(w, r, "Failed to delete file from storage", err)
+	if err := s.removeFile(r.Context(), database, f, user.Username); err != nil {
+		s.internalError(w, r, "Failed to delete file", err)
 		return
 	}
-	if err := db.DeleteFile(r.Context(), database, id); err != nil {
-		s.internalError(w, r, "Failed to delete file from database", err)
-		return
-	}
-	logger.Action("User '%s' deleted file id=%d ('%s')", username, id, f.OriginalName)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

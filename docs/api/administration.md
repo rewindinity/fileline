@@ -31,6 +31,7 @@ Form posts from the settings pages; each redirects back with a message.
 | `POST /settings/users/add` | `new_username`, `new_password`, `new_quota` (MB, `0` = unlimited) |
 | `POST /settings/users/delete` | `username` |
 | `POST /settings/users/quota` | `username`, `quota_mb` |
+| `POST /settings/data_key` | `current_password` or `totp_code`. Admin only. Replaces `data_key`, see [security.md](../security.md#changing-the-data-key) |
 
 ## Storage tools (**admin**, JSON)
 

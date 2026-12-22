@@ -111,7 +111,14 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	if _, ok := s.receiveUpload(w, r); ok {
+		http.Redirect(w, r, "/", http.StatusFound)
+	}
+}
 
+// receiveUpload stores the file of a multipart form and records it. If it returns false, it has written
+// the response.
+func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request) (*db.File, bool) {
 	s.mu.RLock()
 	maxSize := int64(s.cfg.MaxUploadSizeMB) * 1024 * 1024
 	maxUploadMB := s.cfg.MaxUploadSizeMB
@@ -142,13 +149,13 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			releaseBody()
 			s.internalError(w, r, "Failed to create a file encryption key", err)
-			return
+			return nil, false
 		}
 		form, err := parseEncryptedForm(r, c)
 		releaseBody()
 		if err != nil {
 			uploadFormError(w, err)
-			return
+			return nil, false
 		}
 		defer form.spool.discard()
 		file, fileName, actualSize, encKey = form.spool.File, form.fileName, form.size, wrapped
@@ -162,12 +169,12 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			uploadFormError(w, err)
-			return
+			return nil, false
 		}
 		part, header, err := r.FormFile("file")
 		if err != nil {
 			uploadFormError(w, errNoUploadFile)
-			return
+			return nil, false
 		}
 		defer part.Close()
 		// header.Size was measured while parsing the form (it is not client-supplied). Passing the bare
@@ -179,37 +186,37 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	user, err := s.currentUser(r)
 	if err != nil || user == nil {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
+		return nil, false
 	}
 	username := user.Username
 
 	if maxSize > 0 && actualSize > maxSize {
 		logger.Action("User '%s' upload rejected: file '%s' (%s) exceeds maximum allowed size (%d MB)", username, fileName, logger.FormatBytes(actualSize), maxUploadMB)
 		http.Error(w, "File exceeds maximum allowed size", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 
 	originalName, err := sanitizeFileName(fileName)
 	if err != nil {
 		http.Error(w, "Invalid file name", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	customName := cleanDisplayText(r.FormValue("custom_name"))
 	if len(customName) > maxCustomNameLen {
 		http.Error(w, "Custom name too long", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	link, err := linkOptionsFromForm(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	urlPath := strings.TrimSpace(r.FormValue("url_path"))
 	explicitURLPath := urlPath != ""
 	if explicitURLPath {
 		if err := validateURLPath(urlPath); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+			return nil, false
 		}
 	} else {
 		name := originalName
@@ -224,7 +231,7 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	driveID := strings.TrimSpace(r.FormValue("drive_id"))
 	if !s.validateDriveID(driveID) {
 		http.Error(w, "Invalid storage drive", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 
 	f := &db.File{
@@ -240,13 +247,13 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := link.apply(r.Context(), f, time.Now()); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return nil, false
 	}
 
 	st, actualDriveID, err := s.getUploadProvider(driveID)
 	if err != nil {
 		s.storageDriveError(w, user, err, http.StatusBadRequest)
-		return
+		return nil, false
 	}
 
 	s.mu.RLock()
@@ -254,24 +261,24 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 	if ok, err := withinQuota(r.Context(), database, user, actualSize); err != nil {
 		s.internalError(w, r, "Failed to check the storage quota", err)
-		return
+		return nil, false
 	} else if !ok {
 		logger.Action("User '%s' upload rejected: quota exceeded for file '%s' (%s)", username, originalName, logger.FormatBytes(actualSize))
 		http.Error(w, "Storage quota exceeded", http.StatusForbidden)
-		return
+		return nil, false
 	}
 
 	if err := st.Save(r.Context(), storageKey, file); err != nil {
 		s.internalError(w, r, "Failed to save file to storage", err)
-		return
+		return nil, false
 	}
 
 	f.StorageType = actualDriveID
 	if !s.recordUpload(w, r, database, st, user, f, explicitURLPath) {
-		return
+		return nil, false
 	}
 	logger.Action("User '%s' uploaded file '%s' (size: %s, storage: %s, path: %s, private: %t)", username, originalName, logger.FormatBytes(actualSize), actualDriveID, storageKey, isPrivate)
-	http.Redirect(w, r, "/", http.StatusFound)
+	return f, true
 }
 
 func uploadFormError(w http.ResponseWriter, err error) {
@@ -864,7 +871,11 @@ func (s *Server) chunkUploadCompleteHandler(w http.ResponseWriter, r *http.Reque
 	}
 	logger.Action("User '%s' completed chunked upload for '%s' (size: %s, storage: %s, path: %s, upload_id: %s)", user.Username, upload.OriginalName, logger.FormatBytes(actualSize), actualDriveID, storageKey, req.UploadID)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"success": true})
+	res := map[string]any{"success": true}
+	if stored, err := s.storedFile(r.Context(), f); err == nil {
+		res["file"] = s.apiFileFrom(r, stored)
+	}
+	json.NewEncoder(w).Encode(res)
 }
 
 func (s *Server) cleanupExpiredUploads(now time.Time) {

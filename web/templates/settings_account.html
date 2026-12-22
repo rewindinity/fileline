@@ -160,6 +160,81 @@
             <p class="text-muted" id="noPasskeysMsg">{{ T .Language "No passkeys registered." }}</p>
         {{end}}
 
+        <hr style="border-color: var(--border-color); margin: 2rem 0;">
+
+        <!-- API Tokens -->
+        <h3 id="api-tokens" class="text-muted" style="font-size: 1rem; margin-bottom: 0.5rem;">{{ T .Language "API Tokens" }}</h3>
+        <p class="text-muted" style="margin-bottom: 1rem; font-size: 0.9rem;">{{ T .Language "Tokens let scripts and apps use FileLine without your password. They only reach your own files." }}</p>
+        {{if .APITokens}}
+        <div class="table-responsive" style="margin-bottom: 1.5rem;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>{{ T .Language "Token Name" }}</th>
+                        <th>{{ T .Language "Permissions" }}</th>
+                        <th>{{ T .Language "Last used" }}</th>
+                        <th>{{ T .Language "Expires" }}</th>
+                        <th style="text-align: right;">{{ T .Language "Action" }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{range .APITokens}}
+                    <tr>
+                        <td style="font-weight: 500; overflow-wrap: anywhere;">{{.Name}}</td>
+                        <td>{{range .Scopes}}<div>{{if eq . "upload"}}{{ T $.Language "Upload files" }}{{else if eq . "read"}}{{ T $.Language "List and download files" }}{{else if eq . "manage"}}{{ T $.Language "Edit and delete files" }}{{end}}</div>{{end}}</td>
+                        <td>{{if .LastUsed}}{{FormatTime .LastUsed}}{{else}}{{ T $.Language "Never" }}{{end}}</td>
+                        <td>{{if .Expired}}<span class="badge badge-ended" style="margin-left: 0;">{{ T $.Language "Expired" }}</span>{{else if .ExpiresAt}}{{FormatTime .ExpiresAt}}{{else}}{{ T $.Language "Never" }}{{end}}</td>
+                        <td style="text-align: right;">
+                            <form method="POST" action="/settings/tokens/delete" style="margin: 0;" onsubmit="return confirm('{{ T $.Language "Revoke this token? Scripts that use it stop working at once." }}')">
+                                <input type="hidden" name="id" value="{{.ID}}">
+                                <button type="submit" class="btn btn-danger btn-sm">{{ T $.Language "Revoke" }}</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+        {{end}}
+        <form id="createTokenForm" onsubmit="createToken(event)">
+            <div class="settings-grid-3" style="margin-bottom: 0;">
+                <div class="form-group">
+                    <label for="token_name">{{ T .Language "Token Name" }}</label>
+                    <input type="text" id="token_name" maxlength="64" autocomplete="off" required>
+                </div>
+                <div class="form-group">
+                    <label for="token_expires">{{ T .Language "Expires" }}</label>
+                    <select id="token_expires">
+                        <option value="30">{{ T .Language "After 30 days" }}</option>
+                        <option value="90" selected>{{ T .Language "After 90 days" }}</option>
+                        <option value="365">{{ T .Language "After 1 year" }}</option>
+                        <option value="0">{{ T .Language "Never" }}</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="token_current_password">{{ T .Language "Current Password" }}</label>
+                    <input type="password" id="token_current_password" autocomplete="current-password" required>
+                </div>
+            </div>
+            <div style="margin-bottom: 1rem;">
+                <label class="link-option-check"><input type="checkbox" name="scope" value="upload" checked> {{ T .Language "Upload files" }}</label>
+                <label class="link-option-check"><input type="checkbox" name="scope" value="read"> {{ T .Language "List and download files" }}</label>
+                <label class="link-option-check"><input type="checkbox" name="scope" value="manage"> {{ T .Language "Edit and delete files" }}</label>
+            </div>
+            <button type="submit" class="btn btn-primary">{{ T .Language "Create Token" }}</button>
+        </form>
+        <div id="newTokenArea" style="display: none; margin-top: 1.25rem; background: var(--bg-base); padding: 1.25rem; border-radius: var(--radius-md); border: 1px solid var(--border-color);">
+            <p class="text-muted" style="margin-bottom: 0.75rem; font-size: 0.9rem;">{{ T .Language "Copy this token now. It will not be shown again." }}</p>
+            <code id="newTokenText" style="display: block; font-family: monospace; font-weight: 700; color: var(--accent-primary); word-break: break-all; margin-bottom: 0.75rem;"></code>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="copyNewToken(this)">
+                <img src="/static/icons/bx-copy.svg" alt="" style="width: 16px; filter: brightness(0) invert(0.8);">
+                <span>{{ T .Language "Copy" }}</span>
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="window.location.assign('/settings/account')">{{ T .Language "I have saved this token" }}</button>
+            </div>
+        </div>
+
         {{if eq .User.Role "admin"}}
         <hr style="border-color: var(--border-color); margin: 2rem 0;">
 
@@ -453,8 +528,47 @@
         }
     }
 
+    // API Tokens
+    async function createToken(event) {
+        event.preventDefault();
+        const password = document.getElementById('token_current_password');
+        const messages = {
+            'Choose at least one permission': '{{ T .Language "Choose at least one permission" }}',
+            'Incorrect current password or 2FA code': '{{ T .Language "Incorrect current password or 2FA code" }}',
+            'Too many failed attempts. Please try again later.': '{{ T .Language "Too many failed attempts. Please try again later." }}',
+            'Too many API tokens. Revoke one first.': '{{ T .Language "Too many API tokens. Revoke one first." }}'
+        };
+        try {
+            const res = await fetch('/settings/tokens/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: document.getElementById('token_name').value,
+                    scopes: Array.from(document.querySelectorAll('#createTokenForm input[name=scope]:checked'), el => el.value),
+                    expires_days: Number(document.getElementById('token_expires').value),
+                    current_password: password.value
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(messages[data.error] || data.error);
+            password.value = '';
+            document.getElementById('newTokenText').textContent = data.token;
+            document.getElementById('newTokenArea').style.display = 'block';
+            document.getElementById('createTokenForm').style.display = 'none';
+        } catch (err) {
+            showAlertModal('{{ T .Language "Error" }}', err.message);
+        }
+    }
+
+    function copyNewToken(btn) {
+        copyText(document.getElementById('newTokenText').textContent, btn);
+    }
+
     function copyGeneratedRecoveryCode(btn) {
-        const code = document.getElementById('generatedRecoveryCodeText').innerText;
+        copyText(document.getElementById('generatedRecoveryCodeText').innerText, btn);
+    }
+
+    function copyText(code, btn) {
         window.flCopyText(code).then(() => {
             const span = btn.querySelector('span');
             if (span) {

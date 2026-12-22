@@ -367,3 +367,35 @@ func TestEncryptFilesEnvironmentVariable(t *testing.T) {
 		t.Error("encryption must be off by default")
 	}
 }
+
+func TestOldDataKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	key, old, envOld := strings.Repeat("n", 40), strings.Repeat("o", 40), strings.Repeat("e", 40)
+	if err := os.WriteFile(path, []byte(`{"jwt_key":"`+strings.Repeat("j", 40)+`","data_key":"`+key+`","data_key_old":"`+old+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FL_DATA_KEY", "")
+	t.Setenv("FL_DATA_KEY_OLD", envOld)
+	cfg, err := Load(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.OldDataKeys(); len(got) != 2 || got[0] != envOld || got[1] != old {
+		t.Errorf("old keys: %d", len(got))
+	}
+	cfg.DataKeyOld = ""
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(path)
+	if strings.Contains(string(saved), old) || strings.Contains(string(saved), envOld) || !strings.Contains(string(saved), key) {
+		t.Error("saved configuration has the wrong keys")
+	}
+	if cfg.DataKeyFromEnv() {
+		t.Error("the key is from the file")
+	}
+	t.Setenv("FL_DATA_KEY_OLD", key)
+	if got := cfg.OldDataKeys(); len(got) != 0 {
+		t.Error("the current key counts as an old one")
+	}
+}
