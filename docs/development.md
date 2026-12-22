@@ -80,8 +80,11 @@ itself: `make map-tool-update`, then `make map`, and commit `tools/codemap/` wit
 
 - **Pull requests** (`.github/workflows/ci.yml`): `go vet`, staticcheck, race tests, govulncheck,
   a cross-build of every target, a Docker build, the OpenAPI lint and the code map check.
-- **Releases** (`.github/workflows/release.yml`): push a tag `vX.Y.Z`. The workflow runs the
-  checks, builds `fileline-linux-x86_64`, `fileline-linux-arm64`, `fileline-macos-arm64` and
+  Runs on our self-hosted runners; pull requests from forks run on GitHub's.
+- **Releases** (`.github/workflows/release.yml`): push a tag `vX.Y.Z` or create a release in the
+  GitHub UI (GitHub's runners), or use **Actions > Release > Run workflow** on `main`, where you enter
+  the version and can choose the self-hosted runners; the tag is then created for you. The workflow
+  runs the checks, builds `fileline-linux-x86_64`, `fileline-linux-arm64`, `fileline-macos-arm64` and
   `fileline-windows-x86_64.exe` (version from the tag via `-X main.version`), pushes the
   `ghcr.io/rewindinity/fileline` image, and publishes the binaries, `install.sh`, `update.sh`,
   `SHA256SUMS` and build provenance attestations. Release notes are generated from merged pull
