@@ -48,6 +48,10 @@ jobs:
           check-latest: true
           # Our runners keep Go's caches on disk; restoring one over them only costs time.
           cache: ${{ runner.environment == 'github-hosted' }}
+      # A test checks the pages' JavaScript with Node.js.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
       - run: make lint
       - run: make test
       - run: make vuln

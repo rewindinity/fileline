@@ -467,11 +467,11 @@ internal/server/minify.go:271 var inlineBlocks | var inlineBlocks = [...]struct 
 internal/server/minify.go:281 func appendHTMLSingleLine | func appendHTMLSingleLine(dst, html []byte) []byte
 internal/server/minify.go:374 func appendHTMLPart | func appendHTMLPart(dst, part []byte) []byte
 internal/server/minify.go:388 func formatXMLSingleLine | func formatXMLSingleLine(xml []byte) []byte
-internal/server/minify_test.go:12 func TestFormatCSSSingleLine test | func TestFormatCSSSingleLine(t *testing.T)
-internal/server/minify_test.go:43 func TestFormatJSSingleLine test | func TestFormatJSSingleLine(t *testing.T)
-internal/server/minify_test.go:71 func TestFormatHTMLSingleLine test | func TestFormatHTMLSingleLine(t *testing.T)
-internal/server/minify_test.go:122 func TestFormatXMLSingleLine test | func TestFormatXMLSingleLine(t *testing.T)
-internal/server/minify_test.go:143 func TestAllTemplatesRenderJS test | func TestAllTemplatesRenderJS(t *testing.T)
+internal/server/minify_test.go:13 func TestFormatCSSSingleLine test | func TestFormatCSSSingleLine(t *testing.T)
+internal/server/minify_test.go:44 func TestFormatJSSingleLine test | func TestFormatJSSingleLine(t *testing.T)
+internal/server/minify_test.go:72 func TestFormatHTMLSingleLine test | func TestFormatHTMLSingleLine(t *testing.T)
+internal/server/minify_test.go:123 func TestFormatXMLSingleLine test | func TestFormatXMLSingleLine(t *testing.T)
+internal/server/minify_test.go:144 func TestAllTemplatesRenderJS test | func TestAllTemplatesRenderJS(t *testing.T)
 internal/server/network_settings.go:16 func networkEnvLocked | func networkEnvLocked() map[string]bool
 internal/server/network_settings.go:27 func parseTrustedProxiesInput | func parseTrustedProxiesInput(raw string) ([]string, bool)
 internal/server/network_settings.go:46 method Server.applyNetworkFormLocked | func (s *Server) applyNetworkFormLocked(r *http.Request) string

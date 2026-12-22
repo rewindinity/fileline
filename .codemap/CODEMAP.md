@@ -11,7 +11,7 @@ main symbols. Every symbol with its file and line is in [`symbols.txt`](symbols.
 
 | Language | Files | Test files | Lines | Symbols |
 |---|--:|--:|--:|--:|
-| Go | 63 | 22 | 27,291 | 994 |
+| Go | 63 | 22 | 27,298 | 994 |
 
 ## Entry points
 
@@ -26,7 +26,7 @@ main symbols. Every symbol with its file and line is in [`symbols.txt`](symbols.
 | `internal/config/` | 2 | 1,163 |  | `Config`, `ConfigView`, `Drive`, `DriveView`, `DefaultConfig`, `GenerateDataKey`, `GenerateJWTKey`, `IsValidJWTKey`, `Load`, `NormalizeS3Mode` |
 | `internal/db/` | 12 | 3,329 |  | `APIToken`, `DeviceStat`, `EmbedConfig`, `File`, `FilePage`, `FilePageOpts`, `FileStats`, `ReadEvent`, `RewrapResult`, `User` +86 more |
 | `internal/logger/` | 2 | 330 |  | `Action`, `Audit`, `Debug`, `Error`, `FormatBytes`, `HTTP`, `Info`, `IsDebug`, `ResetOutput`, `Sanitize` +5 more |
-| `internal/server/` | 36 | 19,502 |  | `ChunkUpload`, `ScannedFileView`, `Server`, `New`, `SetChunkBaseDir`, `apiFile`, `apiTokenView`, `appendHTMLPart`, `appendHTMLSingleLine`, `appendRandomURLPathSuffix` +137 more |
+| `internal/server/` | 36 | 19,509 |  | `ChunkUpload`, `ScannedFileView`, `Server`, `New`, `SetChunkBaseDir`, `apiFile`, `apiTokenView`, `appendHTMLPart`, `appendHTMLSingleLine`, `appendRandomURLPathSuffix` +137 more |
 | `internal/storage/` | 5 | 2,246 |  | `DiskFallbackStagedUpload`, `FileCipher`, `ListableProvider`, `LocalProvider`, `PresignProvider`, `Provider`, `RangeProvider`, `RangedObject`, `S3Provider`, `SeekableProvider` +33 more |
 | `internal/translations/` | 2 | 203 |  | `AvailableLanguages`, `FS`, `Get`, `GetString`, `Has`, `IsAvailable`, `Load`, `init`, `loaded` |
 | `web/` | 2 | 187 |  | `Static`, `Templates`, `init` |

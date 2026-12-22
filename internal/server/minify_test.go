@@ -4,6 +4,7 @@ import (
 	"fileline/internal/config"
 	"fileline/internal/db"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -141,6 +142,12 @@ func TestFormatXMLSingleLine(t *testing.T) {
 }
 
 func TestAllTemplatesRenderJS(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("Node.js is needed to check the JavaScript of the pages")
+		}
+		t.Skip("Node.js is not installed")
+	}
 	cfg := config.DefaultConfig()
 	srv := New(&cfg, nil)
 	templates := []string{
